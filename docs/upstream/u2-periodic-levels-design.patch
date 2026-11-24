@@ -1,0 +1,97 @@
+diff --git a/docs/design/periodic-levels.md b/docs/design/periodic-levels.md
+new file mode 100644
+index 0000000000..a79b3e8c5a
+--- /dev/null
++++ b/docs/design/periodic-levels.md
+@@ -0,0 +1,91 @@
++# Design: levels whose X wraps (periodic levels)
++
++A proposal, not an implemented API. It asks for one engine feature: a level whose block X coordinate
++wraps with a period of `P` blocks, so walking east past `X = P - 1` arrives at `X = 0` with no seam in
++blocks, light, fluids, redstone, mobs or structures. A ringworld mod (a port of the Fabric/NeoForge
++RingWorld mod) is the first user; a "wrapping planet" or a tiled test world are others.
++
++Two companions are drafted beside it: a per-level noise coordinate map
++(`horizon_core::density::CoordinateMap`, so terrain and biomes join where X wraps) and a world warp
++(`gfx::WorldWarp`, so the far side of the ring is drawn curving overhead). Neither depends on this one.
++
++## The model
++
++- **Canonical storage.** A periodic level stores every chunk, block entity, scheduled tick, POI and
++  entity at canonical X, `0 <= x < P` (chunk X `0 <= cx < P / 16`; `P` a multiple of 16). Nothing is
++  ever stored at an alias.
++- **Aliases read through.** Any read or write at a non-canonical X (a block at `P + 3`, the chunk
++  `P / 16`) resolves to the canonical one: `floor_mod(x, P)`. Code that walks neighbours (lighting,
++  fluids, redstone, pathfinding, explosions, feature placement) keeps using plain `x ± 1` arithmetic
++  and crosses the seam without knowing it.
++- **Entities are folded.** At the end of a level tick an entity outside `[0, P)` moves by `±P` (with
++  its passengers and vehicle), with no teleport packet. Distances between two positions use the
++  shortest periodic X delta.
++- **Clients see one chart.** The server sends each player the nearest image of every chunk and
++  position, relative to that player (`x + k·P` with `k` chosen per player). The client's own world
++  stays an ordinary flat world; only the server knows about the period.
++- A level with no period behaves exactly as today, at no cost beyond one `Option` check.
++
++## Where the period comes from
++
++`LevelShape` (or the dimension type) gains `period_x: Option<i32>`, read when the level opens from a
++replaceable game function, `Game::level_period_x(dimension) -> Option<i32>` (`None` in vanilla), that a
++mod answers with a `[[native.mixin]]`. A data-pack field (`"horizon:period_x"` on the dimension type)
++can come later; the period is fixed for a level's lifetime and saved with it so a world cannot be
++reopened with another one.
++
++## What changes, by component
++
++Line counts are estimates from reading the code at `0d52defdef`.
++
++1. **`ChunkMap`** (`horizon-client-render/src/chunk_map.rs`). It derefs to the raw
++   `FxHashMap<(i32, i32), Arc<Chunk>>`, read through `get`/`contains_key` at ~350 call sites in ~140
++   files. Replace the deref target with a `Columns` newtype holding the map and the period; its `get`,
++   `get_mut`, `contains_key`, `get_key_value` canonicalise the key, iteration yields canonical keys.
++   `insert` of an alias is a logic error (debug assertion), never a silent overwrite of the canonical
++   chunk. `near` (the 3×3 residency counts) and `surrounded` count across the seam. Most call sites
++   compile unchanged; the rest show up as compile errors. (~300 lines)
++2. **Requests.** Streaming's plan (`streaming.rs`, `plan_update`) and the ticket tracker
++   (`horizon-client/src/ticket_levels.rs`) canonicalise the columns they want and deduplicate them, so a
++   player near the seam never asks worldgen for chunk `P / 16`. Generation, loading and saving then only
++   ever see canonical positions; region files need no change. (~150 lines)
++3. **Worldgen regions.** Decoration's 3×3 (and structure pieces' 8-chunk) neighbourhoods fetch
++   neighbours through canonical keys; a feature written at `x = -2` lands at `P - 2`. Structure starts
++   keep their non-canonical bounding boxes (a stronghold may straddle the seam) and are referenced
++   from every canonical chunk they touch. (~200 lines)
++4. **Position-keyed world maps** (`World`: block entities, chest openers, block names, light edits,
++   dirty light, scheduled ticks, POIs). Canonicalise at their insert/lookup functions. Double chests
++   across the seam become one inventory for free. (~150 lines)
++5. **Entities** (game crate): fold at the end of the level tick; entity section index keyed
++   canonically; `Entity.distanceTo`-style helpers, reach checks, explosions, projectile hit tests and
++   AI path targets use the shortest periodic delta. Most of these are in `horizon-client` and could
++   instead be done by a mod's mixins; doing them in the engine keeps them correct as Horizon changes.
++   (~400 lines)
++6. **Network** (game crate): per-player chart offset applied when encoding chunk, block, entity and
++   position packets and removed when decoding the player's positional packets; movement validation
++   compares in the player's chart. (~300 lines)
++7. **Portals, spawn, maps, compasses, raids, villages**: nearest-image lookups. A mod can do these
++   with mixins once 1–6 exist; listed for completeness.
++
++Parts 1–4 are the engine change this proposal asks for; 5–7 can follow, in the engine or in mods.
++
++## Invariants and tests
++
++- Storage never holds an alias: a debug assertion in `ChunkMap::insert` and at each position map.
++- A block written at `x = P + 5` reads back at `x = 5` and the other way round (unit test on
++  `ChunkMap` and `World`).
++- A water source placed at `x = P - 1` flows into `x = 0` (game test on a small periodic level).
++- A redstone line across the seam powers a lamp on the other side (game test).
++- A mob pathing to a target across the seam reaches it (game test).
++- Saving and reopening a periodic level keeps every chunk canonical (save test).
++- A level without a period: unchanged behaviour, every existing test passes, no measurable cost on
++  `bench` (the `Option` is checked once per key, not per block).
++
++## Open questions
++
++- Should `P` be in blocks or chunks? Blocks (a multiple of 16) reads better in the mod API.
++- Is the per-player chart offset (6) better done on the client, re-keying the client world when the
++  player crosses the seam? RingWorld does that; it needs a "re-key the world by `±P`" operation on the
++  client's chunk map, meshes and entity positions, which the server-side approach avoids.
++- Lighting across the seam follows from 1 if the light engine reads neighbours through `ChunkMap`;
++  needs confirming.

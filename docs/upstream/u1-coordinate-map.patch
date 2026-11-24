@@ -1,0 +1,651 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 28374393cf..13a6539ced 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2869,6 +2869,8 @@ dependencies = [
+  "flate2",
+  "horizon-assets",
+  "horizon-core",
++ "horizon-engine-slots",
++ "horizon-mod-api-macros",
+  "horizon-threads",
+  "indexmap",
+  "libm",
+diff --git a/crates/horizon-core/src/density/coordinate_map.rs b/crates/horizon-core/src/density/coordinate_map.rs
+new file mode 100644
+index 0000000000..c0968ddbde
+--- /dev/null
++++ b/crates/horizon-core/src/density/coordinate_map.rs
+@@ -0,0 +1,103 @@
++//! A level's horizontal coordinate map: where its noises are read for a block column.
++//!
++//! Vanilla reads every noise at the block's own X and Z. A level with a map reads its X/Z noise
++//! leaves (noise, shifted noise, shifts, blended noise, end islands, X and Z gradients) at the
++//! map's answer instead, while everything above them (caches, interpolation, splines, the
++//! router's fields) keeps working on the block's real position. A world whose X wraps, such as
++//! a ringworld, maps each column onto a circle of the noise plane, so its terrain, climate and
++//! biomes join where X wraps.
++//!
++//! A level without a map compiles exactly the samplers it did before.
++
++use super::{DensitySampler, SampleError, SamplerContext};
++use std::sync::Arc;
++
++/// Where a level's noises read block column (`x`, `z`). Pure in its inputs: the same column gives
++/// the same answer on every thread, run and machine.
++pub trait CoordinateMap: std::fmt::Debug + Send + Sync {
++    fn map(&self, x: i32, z: i32) -> [i32; 2];
++}
++
++/// One X/Z-reading leaf, read at the mapped position. Inside one (a shifted noise's own shift
++/// noises), positions are already mapped and pass through as they are.
++#[derive(Debug)]
++pub(crate) struct MappedSampler {
++    pub(crate) input: Arc<dyn DensitySampler>,
++    pub(crate) map: Arc<dyn CoordinateMap>,
++}
++
++impl DensitySampler for MappedSampler {
++    fn sample_value(
++        &self,
++        context: &mut SamplerContext,
++        [x, y, z]: [i32; 3],
++    ) -> Result<f32, SampleError> {
++        if context.mapped {
++            return self.input.sample_value(context, [x, y, z]);
++        }
++        let [mx, mz] = self.map.map(x, z);
++        context.mapped = true;
++        let value = self.input.sample_value(context, [mx, y, mz]);
++        context.mapped = false;
++        value
++    }
++    // `sample_volume` keeps the trait's point-by-point default: a mapped volume is no longer a
++    // box of the input's. `pointwise_inputs` stays `None`: the value is the input's at another
++    // position, not at this one.
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::density::TilingMode;
++    use crate::density::graph::{DensityCompiler, DensityGraph, GraphNode};
++    use crate::geometry::Axis;
++
++    /// Swaps X and Z, which no gradient along X can miss.
++    #[derive(Debug)]
++    struct Swap;
++    impl CoordinateMap for Swap {
++        fn map(&self, x: i32, z: i32) -> [i32; 2] {
++            [z, x]
++        }
++    }
++
++    fn gradient_x(graph: &mut DensityGraph) -> crate::density::graph::FunctionId {
++        graph
++            .insert(GraphNode::Gradient {
++                axis: Axis::X,
++                tiling: TilingMode::ClampToEdge,
++                from: 0,
++                to: 100,
++                low: 0.0,
++                high: 1.0,
++            })
++            .unwrap()
++    }
++
++    #[test]
++    fn a_mapped_level_reads_its_x_leaves_at_the_mapped_column() {
++        let mut graph = DensityGraph::new();
++        let id = gradient_x(&mut graph);
++        let mut flat = DensityCompiler::new(graph.clone());
++        let mut mapped = DensityCompiler::new(graph).with_coordinate_map(Some(Arc::new(Swap)));
++        let mut context = SamplerContext::default();
++        let flat = flat.get_sampler(id).unwrap();
++        let mapped = mapped.get_sampler(id).unwrap();
++        // Column (10, 90): flat reads x = 10, mapped reads x = 90.
++        let a = flat.sample_value(&mut context, [10, 0, 90]).unwrap();
++        let b = mapped.sample_value(&mut context, [10, 0, 90]).unwrap();
++        let c = flat.sample_value(&mut context, [90, 0, 10]).unwrap();
++        assert!((a - 0.1).abs() < 0.02, "{a}");
++        assert_eq!(b, c);
++    }
++
++    #[test]
++    fn without_a_map_nothing_is_wrapped() {
++        let mut graph = DensityGraph::new();
++        let id = gradient_x(&mut graph);
++        let mut plain = DensityCompiler::new(graph).with_coordinate_map(None);
++        let sampler = plain.get_sampler(id).unwrap();
++        assert!(!format!("{sampler:?}").contains("MappedSampler"));
++    }
++}
+diff --git a/crates/horizon-core/src/density/graph/compiler.rs b/crates/horizon-core/src/density/graph/compiler.rs
+index 922dabefa5..6afdf99923 100644
+--- a/crates/horizon-core/src/density/graph/compiler.rs
++++ b/crates/horizon-core/src/density/graph/compiler.rs
+@@ -10,6 +10,8 @@ pub struct DensityCompiler {
+     prepared: HashMap<FunctionId, FunctionId>,
+     next_cache: usize,
+     context: Option<seeded::SeededContext>,
++    /// Where the level's X/Z noise leaves read (`coordinate_map`); `None` reads them in place.
++    coordinate_map: Option<Arc<dyn CoordinateMap>>,
+     /// Distinguishes this compiler's function ids from other compilers'.
+     instance: u64,
+ }
+@@ -23,8 +25,15 @@ impl DensityCompiler {
+             prepared: HashMap::new(),
+             next_cache: 0,
+             context: None,
++            coordinate_map: None,
+         }
+     }
++    /// Read every X/Z noise leaf this compiler compiles at `map`'s column (`coordinate_map`).
++    /// Set it before the first sampler is compiled: samplers already compiled keep their reads.
++    pub fn with_coordinate_map(mut self, map: Option<Arc<dyn CoordinateMap>>) -> Self {
++        self.coordinate_map = map;
++        self
++    }
+     pub fn new_seeded(graph: DensityGraph, seed: i64, use_legacy_random: bool) -> Self {
+         let mut compiler = Self::new(graph);
+         compiler.context = Some(seeded::SeededContext::new(seed, use_legacy_random));
+@@ -164,6 +173,15 @@ impl DensityCompiler {
+             }
+             Definition::Node(node) => node,
+         };
++        // The leaves that read X or Z, which a coordinate map moves.
++        let reads_xz = match node {
++            GraphNode::Noise { .. }
++            | GraphNode::OffsetNoise { .. }
++            | GraphNode::BlendedNoise(_)
++            | GraphNode::EndIslands => true,
++            GraphNode::Gradient { axis, .. } => !matches!(axis, crate::geometry::Axis::Y),
++            _ => false,
++        };
+         let sampler: Arc<dyn DensitySampler> = match *node {
+             GraphNode::Constant(value) => Arc::new(ConstantSampler(value)),
+             GraphNode::Reference { input, .. } => self.compile_raw(input)?,
+@@ -434,7 +452,13 @@ impl DensityCompiler {
+                 height,
+             )?),
+         };
+-        Ok(sampler)
++        Ok(match &self.coordinate_map {
++            Some(map) if reads_xz => Arc::new(super::super::coordinate_map::MappedSampler {
++                input: sampler,
++                map: map.clone(),
++            }),
++            _ => sampler,
++        })
+     }
+     fn compile_binary(
+         &self,
+diff --git a/crates/horizon-core/src/density/mod.rs b/crates/horizon-core/src/density/mod.rs
+index 7338e1c74e..c854fae328 100644
+--- a/crates/horizon-core/src/density/mod.rs
++++ b/crates/horizon-core/src/density/mod.rs
+@@ -14,6 +14,8 @@ pub use beardifier::{
+     TerrainAdjustment, TerrainKernel,
+ };
+ mod cache;
++pub mod coordinate_map;
++pub use coordinate_map::CoordinateMap;
+ mod world_fields;
+ pub use world_fields::{
+     BlendDensitySampler, ContextBoundSampler, DensityBlender, EmptyBlender, WorldField, WorldFields,
+@@ -101,6 +103,8 @@ pub struct SamplerContext {
+     /// Known lattice samples interpolated samplers may read instead of
+     /// sampling their (pointwise) input again.
+     lattice: Vec<LatticeSamples>,
++    /// Inside a mapped leaf (`coordinate_map`): positions are already the mapped ones.
++    mapped: bool,
+ }
+ /// An interpolated sampler's input values over a volume on its cell lattice.
+ #[derive(Clone, Debug)]
+diff --git a/crates/horizon-world/Cargo.toml b/crates/horizon-world/Cargo.toml
+index 16f8c98e8b..4f0501d234 100644
+--- a/crates/horizon-world/Cargo.toml
++++ b/crates/horizon-world/Cargo.toml
+@@ -15,6 +15,8 @@ serde = { version = "1", features = ["derive"] }
+ sha2 = "0.10"
+ postcard = { version = "=1.1.3", default-features = false, features = ["alloc"] }
+ horizon-core = { path = "../horizon-core" }
++horizon-mod-api-macros = { path = "../horizon-mod-api-macros" }
++horizon-engine-slots = { path = "../horizon-engine-slots" }
+ horizon-assets = { path = "../horizon-assets" }
+ horizon-threads = { path = "../horizon-threads" }
+ flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+diff --git a/crates/horizon-world/src/worldgen.rs b/crates/horizon-world/src/worldgen.rs
+index 2e52a0f2eb..a1df98c5e5 100644
+--- a/crates/horizon-world/src/worldgen.rs
++++ b/crates/horizon-world/src/worldgen.rs
+@@ -44,6 +44,7 @@ pub mod generator;
+ mod generator_blocks;
+ mod generator_decoration;
+ mod generator_structures;
++mod mapped_noise;
+ pub(crate) use generator_structures::tag_json;
+ pub mod height_provider;
+ pub mod iceberg;
+diff --git a/crates/horizon-world/src/worldgen/generator.rs b/crates/horizon-world/src/worldgen/generator.rs
+index 07587f2637..885c51b69c 100644
+--- a/crates/horizon-world/src/worldgen/generator.rs
++++ b/crates/horizon-world/src/worldgen/generator.rs
+@@ -431,6 +431,20 @@ impl ChunkWork {
+     }
+ }
+ 
++/// Where level `dimension`'s noises read each block column (`horizon_core::density::coordinate_map`):
++/// in place, in vanilla. A mod whose world wraps, such as a ringworld, replaces this with a
++/// `[[native.mixin]]` that answers its map for the Overworld, so terrain, climate, biomes,
++/// aquifers, far terrain and spawn finding join where its X wraps. Asked once each time a
++/// level's generator is built.
++#[horizon_mod_api_macros::replaceable]
++pub fn coordinate_map_for(
++    dimension: &str,
++    seed: i64,
++) -> Option<Arc<dyn horizon_core::density::CoordinateMap>> {
++    let _ = (dimension, seed);
++    None
++}
++
+ type BiomeCache = Mutex<BiomeChunks>;
+ type LatticeCache = Mutex<HashMap<(i32, i32), Arc<Vec<LatticeSamples>>>>;
+ /// ~33 KB a chunk in To The Max; misses only resample.
+@@ -452,6 +466,30 @@ where
+     R::Positional: Clone + Send + Sync,
+ {
+     fn new(
++        data: Arc<GeneratorData>,
++        seed: i64,
++        random: R,
++        generator: &Value,
++        settings_json: &Value,
++        with_structures: bool,
++        level: Option<(i32, i32)>,
++        regions: Option<&RegionLayout>,
++    ) -> Result<Self, GeneratorError> {
++        Self::new_mapped(
++            data,
++            seed,
++            random,
++            generator,
++            settings_json,
++            with_structures,
++            level,
++            regions,
++            None,
++        )
++    }
++    /// [`Self::new`] for a level whose noises read at `coordinate_map`'s columns.
++    #[allow(clippy::too_many_arguments)]
++    fn new_mapped(
+         data: Arc<GeneratorData>,
+         seed: i64,
+         mut random: R,
+@@ -460,6 +498,7 @@ where
+         with_structures: bool,
+         level: Option<(i32, i32)>,
+         regions: Option<&RegionLayout>,
++        coordinate_map: Option<std::sync::Arc<dyn horizon_core::density::CoordinateMap>>,
+     ) -> Result<Self, GeneratorError> {
+         let registry = data.registry;
+         let root = random.fork_positional();
+@@ -470,7 +509,8 @@ where
+             aquifer,
+             rule,
+             spawn_target,
+-        } = data.decode_noise_settings(settings_json, seed, level)?;
++        } =
++            data.decode_noise_settings_mapped(settings_json, seed, level, coordinate_map.clone())?;
+         let preliminary = router.get(RouterField::ChunkSurfaceLevel).clone();
+         let mut source_json = generator["biome_source"].to_string();
+         let definition = data.source_catalog.decode(&source_json)?;
+@@ -508,12 +548,20 @@ where
+                 .cloned()
+                 .ok_or_else(|| resource(format!("missing noise {name}")))
+         };
++        // The surface's noises read block columns as they are, so a coordinate map wraps them
++        // whole; the extensions scale theirs first and map the column themselves.
++        let mapped = |noise: Arc<dyn Noise>| -> Arc<dyn Noise> {
++            match &coordinate_map {
++                Some(map) => Arc::new(super::mapped_noise::MappedNoise::new(noise, map.clone())),
++                None => noise,
++            }
++        };
+         let surface = MaterialSurface::new(
+             root.clone(),
+             ClayBandBlocks::from_registry(registry).ok_or_else(|| resource("clay bands"))?,
+-            noise("minecraft:clay_bands_offset")?,
+-            noise("minecraft:surface")?,
+-            noise("minecraft:surface_secondary")?,
++            mapped(noise("minecraft:clay_bands_offset")?),
++            mapped(noise("minecraft:surface")?),
++            mapped(noise("minecraft:surface_secondary")?),
+         );
+         let default = |name: &str| {
+             registry
+@@ -537,7 +585,13 @@ where
+                 iceberg_roof: noise("minecraft:iceberg_pillar_roof")?,
+             },
+             settings.sea_level,
+-        );
++        )
++        .with_coordinate_map(coordinate_map.clone());
++        // Surface rules' `noise_threshold` conditions read these at block columns too.
++        let noises: BTreeMap<String, Arc<dyn Noise>> = noises
++            .into_iter()
++            .map(|(name, noise)| (name, mapped(noise)))
++            .collect();
+         let picker = GlobalFluidPicker::new(
+             settings.sea_level,
+             settings.default_fluid,
+@@ -2811,7 +2865,16 @@ impl OverworldGenerator {
+         if stem["generator"]["type"].as_str() != Some("minecraft:noise") {
+             return Err(resource(format!("{dimension} is not a noise generator")));
+         }
+-        Self::from_stem(data, seed, &stem, with_structures, regions, None)
++        let coordinate_map = coordinate_map_for(dimension, seed);
++        Self::from_stem(
++            data,
++            seed,
++            &stem,
++            with_structures,
++            regions,
++            None,
++            coordinate_map,
++        )
+     }
+     /// The pipeline of level `stem` over its noise settings, with a mod's `terrain` in place of
+     /// the noise when it has one.
+@@ -2822,6 +2885,7 @@ impl OverworldGenerator {
+         with_structures: bool,
+         regions: Option<Arc<RegionLayout>>,
+         terrain: Option<mod_terrain::ModTerrain>,
++        coordinate_map: Option<Arc<dyn horizon_core::density::CoordinateMap>>,
+     ) -> Result<Self, GeneratorError> {
+         let generator = &stem["generator"];
+         // The level's build range: its dimension type's, a data pack's
+@@ -2859,7 +2923,7 @@ impl OverworldGenerator {
+             .unwrap_or(false)
+         {
+             Arc::new(
+-                Pipeline::new(
++                Pipeline::new_mapped(
+                     data,
+                     seed,
+                     LegacyRandom::new(seed),
+@@ -2868,12 +2932,13 @@ impl OverworldGenerator {
+                     with_structures,
+                     level,
+                     regions.as_deref(),
++                    coordinate_map,
+                 )?
+                 .with_mod_terrain(terrain)?,
+             )
+         } else {
+             Arc::new(
+-                Pipeline::new(
++                Pipeline::new_mapped(
+                     data,
+                     seed,
+                     XoroshiroRandom::new(seed),
+@@ -2882,6 +2947,7 @@ impl OverworldGenerator {
+                     with_structures,
+                     level,
+                     regions.as_deref(),
++                    coordinate_map,
+                 )?
+                 .with_mod_terrain(terrain)?,
+             )
+@@ -3712,6 +3778,45 @@ mod tests {
+         assert_eq!(second.state.carver_biomes, expected);
+     }
+ 
++    /// A level whose coordinate map moves every column 4096 blocks along X reads the terrain
++    /// height and biome a level without one has 4096 blocks further on.
++    #[test]
++    fn a_coordinate_map_moves_where_terrain_and_biomes_are_read() {
++        let Some(data) = prepared_data() else {
++            return;
++        };
++        #[derive(Debug)]
++        struct Shift;
++        impl horizon_core::density::CoordinateMap for Shift {
++            fn map(&self, x: i32, z: i32) -> [i32; 2] {
++                [x + 4096, z]
++            }
++        }
++        let preset: Value =
++            serde_json::from_str(data.world_presets.get("minecraft:normal").unwrap()).unwrap();
++        let stem = preset["dimensions"]["minecraft:overworld"].clone();
++        let flat = OverworldGenerator::from_stem(data.clone(), 7, &stem, false, None, None, None)
++            .expect("flat generator");
++        let shifted =
++            OverworldGenerator::from_stem(data, 7, &stem, false, None, None, Some(Arc::new(Shift)))
++                .expect("mapped generator");
++        let (mut flat, mut shifted) = (flat.worker(), shifted.worker());
++        for x in [0, 37, 200, -515] {
++            for z in [-50, 0, 80] {
++                let a = flat
++                    .surface_sample(x + 4096, z)
++                    .map(|s| (s.height, s.biome));
++                let b = shifted.surface_sample(x, z).map(|s| (s.height, s.biome));
++                assert_eq!(a, b, "column {x} {z}");
++                let quart = [[(x + 4096) >> 2, 16, z >> 2]];
++                assert_eq!(
++                    flat.noise_biomes(&quart),
++                    shifted.noise_biomes(&[[x >> 2, 16, z >> 2]])
++                );
++            }
++        }
++    }
++
+     /// The prepared worldgen data, if this checkout has it.
+     fn prepared_data() -> Option<Arc<GeneratorData>> {
+         let root = std::env::var_os("HORIZON_RESOURCES")
+diff --git a/crates/horizon-world/src/worldgen/generator/mod_terrain.rs b/crates/horizon-world/src/worldgen/generator/mod_terrain.rs
+index 809d4bb03b..ae32935ab8 100644
+--- a/crates/horizon-world/src/worldgen/generator/mod_terrain.rs
++++ b/crates/horizon-world/src/worldgen/generator/mod_terrain.rs
+@@ -182,7 +182,15 @@ impl OverworldGenerator {
+             generator,
+             stages,
+         };
+-        Self::from_stem(data, seed, stem, stages.structures, None, Some(terrain))
++        Self::from_stem(
++            data,
++            seed,
++            stem,
++            stages.structures,
++            None,
++            Some(terrain),
++            None,
++        )
+     }
+ }
+ 
+diff --git a/crates/horizon-world/src/worldgen/generator/noise_settings.rs b/crates/horizon-world/src/worldgen/generator/noise_settings.rs
+index c36aed9f56..f8cff63c25 100644
+--- a/crates/horizon-world/src/worldgen/generator/noise_settings.rs
++++ b/crates/horizon-world/src/worldgen/generator/noise_settings.rs
+@@ -57,6 +57,17 @@ impl GeneratorData {
+         settings_json: &Value,
+         seed: i64,
+         level: Option<(i32, i32)>,
++    ) -> Result<DecodedNoiseSettings, GeneratorError> {
++        self.decode_noise_settings_mapped(settings_json, seed, level, None)
++    }
++    /// [`Self::decode_noise_settings`] for a level whose noises read at `coordinate_map`'s
++    /// columns (`horizon_core::density::coordinate_map`).
++    pub(super) fn decode_noise_settings_mapped(
++        &self,
++        settings_json: &Value,
++        seed: i64,
++        level: Option<(i32, i32)>,
++        coordinate_map: Option<std::sync::Arc<dyn horizon_core::density::CoordinateMap>>,
+     ) -> Result<DecodedNoiseSettings, GeneratorError> {
+         let data = self;
+         let registry = data.registry;
+@@ -106,13 +117,14 @@ impl GeneratorData {
+             .filter(|v| !v.is_null())
+             .map(|v| AquiferConfig::from_json(&v.to_string(), &mut densities))
+             .transpose()?;
+-        let mut library = MaterialRuleLibrary::from_json(
++        let mut library = MaterialRuleLibrary::from_json_mapped(
+             &data.rules,
+             &data.conditions,
+             &codec,
+             densities,
+             seed,
+             settings.legacy,
++            coordinate_map,
+         )?;
+         let router = library.compile_router(router)?;
+         let debug_density = debug_functions
+diff --git a/crates/horizon-world/src/worldgen/mapped_noise.rs b/crates/horizon-world/src/worldgen/mapped_noise.rs
+new file mode 100644
+index 0000000000..207d22f70a
+--- /dev/null
++++ b/crates/horizon-world/src/worldgen/mapped_noise.rs
+@@ -0,0 +1,36 @@
++//! A noise read at a level's coordinate map (`horizon_core::density::coordinate_map`): for the
++//! surface's noises and surface rules' `noise_threshold`, which read whole block columns.
++use horizon_core::{
++    density::CoordinateMap,
++    noise::{NanRange, Noise},
++};
++use std::sync::Arc;
++
++#[derive(Debug)]
++pub(crate) struct MappedNoise {
++    input: Arc<dyn Noise>,
++    map: Arc<dyn CoordinateMap>,
++}
++impl MappedNoise {
++    pub(crate) fn new(input: Arc<dyn Noise>, map: Arc<dyn CoordinateMap>) -> Self {
++        Self { input, map }
++    }
++    fn column(&self, x: f64, z: f64) -> [f64; 2] {
++        // Callers pass whole block coordinates.
++        let [x, z] = self.map.map(x.floor() as i32, z.floor() as i32);
++        [f64::from(x), f64::from(z)]
++    }
++}
++impl Noise for MappedNoise {
++    fn range(&self) -> Result<[f32; 2], NanRange> {
++        self.input.range()
++    }
++    fn get2(&self, x: f64, z: f64) -> f32 {
++        let [x, z] = self.column(x, z);
++        self.input.get2(x, z)
++    }
++    fn get3(&self, x: f64, y: f64, z: f64) -> f32 {
++        let [x, z] = self.column(x, z);
++        self.input.get3(x, y, z)
++    }
++}
+diff --git a/crates/horizon-world/src/worldgen/material_condition/library.rs b/crates/horizon-world/src/worldgen/material_condition/library.rs
+index c83e28f702..1ed08b6502 100644
+--- a/crates/horizon-world/src/worldgen/material_condition/library.rs
++++ b/crates/horizon-world/src/worldgen/material_condition/library.rs
+@@ -46,12 +46,32 @@ pub struct MaterialRuleLibrary {
+ }
+ impl MaterialRuleLibrary {
+     pub fn from_json(
++        definitions: &BTreeMap<String, String>,
++        conditions: &MaterialConditionRegistry,
++        blocks: &BlockStateJsonCodec<'_>,
++        densities: DensityRegistry,
++        seed: i64,
++        legacy: bool,
++    ) -> Result<Self, DecodeError> {
++        Self::from_json_mapped(
++            definitions,
++            conditions,
++            blocks,
++            densities,
++            seed,
++            legacy,
++            None,
++        )
++    }
++    /// [`Self::from_json`] for a level whose noises read at `coordinate_map`'s columns.
++    pub fn from_json_mapped(
+         definitions: &BTreeMap<String, String>,
+         conditions: &MaterialConditionRegistry,
+         blocks: &BlockStateJsonCodec<'_>,
+         mut densities: DensityRegistry,
+         seed: i64,
+         legacy: bool,
++        coordinate_map: Option<std::sync::Arc<dyn horizon_core::density::CoordinateMap>>,
+     ) -> Result<Self, DecodeError> {
+         if definitions.len() > 8192 {
+             return Err(DecodeError::Field("material rule registry size"));
+@@ -80,7 +100,8 @@ impl MaterialRuleLibrary {
+         Ok(Self {
+             definitions: loader.values,
+             roots,
+-            compiler: DensityCompiler::new_seeded(densities.into_graph(), seed, legacy),
++            compiler: DensityCompiler::new_seeded(densities.into_graph(), seed, legacy)
++                .with_coordinate_map(coordinate_map),
+             compiled: BTreeMap::new(),
+         })
+     }
+diff --git a/crates/horizon-world/src/worldgen/material_extensions.rs b/crates/horizon-world/src/worldgen/material_extensions.rs
+index 8fb5735ace..295ffd6f65 100644
+--- a/crates/horizon-world/src/worldgen/material_extensions.rs
++++ b/crates/horizon-world/src/worldgen/material_extensions.rs
+@@ -60,6 +60,9 @@ pub struct MaterialExtensions<P> {
+     blocks: ExtensionBlocks,
+     noises: ExtensionNoises,
+     sea_level: i32,
++    /// Where the noises read each column (`horizon_core::density::coordinate_map`), before
++    /// their own scaling; `None` reads them in place.
++    coordinate_map: Option<Arc<dyn horizon_core::density::CoordinateMap>>,
+ }
+ impl<P: PositionalRandom> MaterialExtensions<P> {
+     pub fn new(
+@@ -73,8 +76,22 @@ impl<P: PositionalRandom> MaterialExtensions<P> {
+             blocks,
+             noises,
+             sea_level,
++            coordinate_map: None,
+         }
+     }
++    /// Read the pillar noises at `map`'s columns.
++    pub fn with_coordinate_map(
++        mut self,
++        map: Option<Arc<dyn horizon_core::density::CoordinateMap>>,
++    ) -> Self {
++        self.coordinate_map = map;
++        self
++    }
++    /// The column the noises read for block column (`x`, `z`).
++    fn noise_column(&self, x: i32, z: i32) -> [f64; 2] {
++        let [x, z] = self.coordinate_map.as_ref().map_or([x, z], |m| m.map(x, z));
++        [f64::from(x), f64::from(z)]
++    }
+     pub fn eroded_badlands<C: MaterialColumn>(
+         &self,
+         column: &mut C,
+@@ -83,8 +100,7 @@ impl<P: PositionalRandom> MaterialExtensions<P> {
+         surface_y: i32,
+         min_y: i32,
+     ) -> Result<(), ExtensionError<C::Error>> {
+-        let x = f64::from(x);
+-        let z = f64::from(z);
++        let [x, z] = self.noise_column(x, z);
+         let amplitude = java_min(
+             (f64::from(self.noises.badlands_surface.get3(x, 0.0, z)) * 8.25).abs(),
+             f64::from(self.noises.badlands_pillar.get3(x * 0.2, 0.0, z * 0.2) * 15.0),
+@@ -149,8 +165,7 @@ impl<P: PositionalRandom> MaterialExtensions<P> {
+         melt: impl FnOnce(BlockPos, i32) -> Result<bool, C::Error>,
+     ) -> Result<(), ExtensionError<C::Error>> {
+         let [x, z] = position;
+-        let dx = f64::from(x);
+-        let dz = f64::from(z);
++        let [dx, dz] = self.noise_column(x, z);
+         let amplitude = java_min(
+             (f64::from(self.noises.iceberg_surface.get3(dx, 0.0, dz)) * 8.25).abs(),
+             f64::from(self.noises.iceberg_pillar.get3(dx * 1.28, 0.0, dz * 1.28) * 15.0),

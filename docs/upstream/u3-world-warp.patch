@@ -1,0 +1,891 @@
+diff --git a/crates/horizon-client-render/fixtures/standard_pack_gpu_entities.rs b/crates/horizon-client-render/fixtures/standard_pack_gpu_entities.rs
+index 64cc36da11..1d9d0e3db6 100644
+--- a/crates/horizon-client-render/fixtures/standard_pack_gpu_entities.rs
++++ b/crates/horizon-client-render/fixtures/standard_pack_gpu_entities.rs
+@@ -435,6 +435,7 @@ fn fixture_frame(hud: &HudBatch) -> Frame<'_> {
+         shadow_cache: false,
+         distance: 12.0,
+         detail_distance: 12.0,
++        world_warp: None,
+         depth_far: 1000.0,
+         underwater: false,
+         water_plane: None,
+diff --git a/crates/horizon-client-render/fixtures/world_views.rs b/crates/horizon-client-render/fixtures/world_views.rs
+index c32b5b2a32..2e8f424cdb 100644
+--- a/crates/horizon-client-render/fixtures/world_views.rs
++++ b/crates/horizon-client-render/fixtures/world_views.rs
+@@ -912,6 +912,7 @@ fn fixture_frame(hud: &HudBatch) -> Frame<'_> {
+         shadow_cache: false,
+         distance: 128.0,
+         detail_distance: 128.0,
++        world_warp: None,
+         depth_far: 1000.0,
+         underwater: false,
+         water_plane: None,
+diff --git a/crates/horizon-client-render/src/entity.wgsl b/crates/horizon-client-render/src/entity.wgsl
+index 2f47d97901..3a7ff190bb 100644
+--- a/crates/horizon-client-render/src/entity.wgsl
++++ b/crates/horizon-client-render/src/entity.wgsl
+@@ -39,8 +39,21 @@ struct Globals {
+     // mirrored (its screen runs right to left), else 1; y the clip-space depth its clip plane's
+     // entities come forward (`fs_entity_clipped`), 0 without one; z 1 with a clip plane.
+     world_view: vec4<f32>,
++    // The world warp (gfx/world_warp.rs): x 1 with one, y its radius, z the eye's radius.
++    world_warp: vec4<f32>,
+ }
+ @group(0) @binding(0) var<uniform> globals: Globals;
++// The world warp (gfx/world_warp.rs, `Globals.world_warp`): the bend a curved world, such as a
++// ringworld mod's, gives every camera-relative world position before the projection. A block
++// `p.x` blocks along X turns `p.x / y` radians about an axis `z` blocks above the camera. x 0
++// is no warp: the position comes back as it is.
++fn world_warp_point(p: vec3<f32>) -> vec3<f32> {
++    let w = globals.world_warp;
++    if w.x == 0.0 { return p; }
++    let a = p.x / w.y;
++    let s = w.z - p.y;
++    return vec3(s * sin(a), w.z - s * cos(a), p.z);
++}
+ @group(0) @binding(1) var atlas: texture_2d<f32>;
+ @group(0) @binding(2) var atlas_sampler: sampler;
+ @group(0) @binding(3) var lightmap: texture_2d<f32>;
+@@ -123,7 +136,7 @@ fn native_colored_light(pos: vec3<f32>) -> vec3<f32> {
+ fn entity_vertex(position: vec3<f32>, uv: vec2<f32>,
+     overlay: u32, color: vec4<f32>, light: vec4<u32>, normal: vec4<f32>) -> Out {
+     var out: Out;
+-    out.clip = globals.view_proj * vec4(position, 1.0);
++    out.clip = globals.view_proj * vec4(world_warp_point(position), 1.0);
+     out.proj = vec4(out.clip.xy * 0.5 + out.clip.w * 0.5, out.clip.zw);
+     out.uv = uv;
+     let l = vec2(max(f32(light.y), dynamic_block_light(position)), f32(light.x));
+diff --git a/crates/horizon-client-render/src/gfx.rs b/crates/horizon-client-render/src/gfx.rs
+index 36c0da7823..b9cc742721 100644
+--- a/crates/horizon-client-render/src/gfx.rs
++++ b/crates/horizon-client-render/src/gfx.rs
+@@ -579,6 +579,8 @@ mod world_handover;
+ mod world_post;
+ pub mod world_primitives;
+ mod world_views;
++pub mod world_warp;
++pub use world_warp::WorldWarp;
+ 
+ /// A section's instance: its camera-relative origin and, in `w`, the step of
+ /// its fixed-point UVs (`terrain.wgsl`'s `terrain_uv`).
+@@ -747,6 +749,9 @@ struct Globals {
+     /// A mod's world view's own (`world_views::ViewCamera`), zero outside one: x -1 when it is
+     /// mirrored, else 1; y the clip-space depth its entities come forward; z 1 with a clip plane.
+     world_view: [f32; 4],
++    /// The world warp (`world_warp::WorldWarp::uniform`): x 1 with one, y its radius, z the
++    /// eye's radius; zero draws the world flat.
++    world_warp: [f32; 4],
+ }
+ #[repr(C)]
+ #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+@@ -1172,6 +1177,9 @@ pub struct Frame<'a> {
+     pub distance: f32,
+     /// Full-detail terrain distance in blocks; distant LODs bypass the cave graph.
+     pub detail_distance: f32,
++    /// How the world shaders bend the world before projecting it (`world_warp`); `None`
++    /// draws it flat. Culling bends what it tests the same way.
++    pub world_warp: Option<WorldWarp>,
+     /// `Camera.depthFar`: the far plane (`crate::camera::depth_far`).
+     pub depth_far: f32,
+     pub underwater: bool,
+@@ -1371,6 +1379,8 @@ impl SolidPipeline {
+ }
+ 
+ pub struct Renderer {
++    /// The last frame's world warp (`Frame::world_warp`), for culls made outside its draw.
++    world_warp: Option<WorldWarp>,
+     msaa: msaa::Msaa,
+     instance: wgpu::Instance,
+     adapter: wgpu::Adapter,
+@@ -4405,6 +4415,7 @@ impl Renderer {
+         );
+         let views = world_views::Kept::new(flipped, translucent_flipped, entity_pipeline_with);
+         Ok(Self {
++            world_warp: None,
+             msaa,
+             display: None,
+             reading: display,
+@@ -7040,7 +7051,7 @@ impl Renderer {
+     ) -> JoinedFrusta {
+         let views = ViewSet::single(self.screen_view(fov_degrees, yaw, pitch, depth_far));
+         let planes = frustum(views.cull().view_proj(bob));
+-        self.ask_world_views(camera, depth_far, Frustum { planes })
++        self.ask_world_views(camera, depth_far, Frustum { planes, warp: None })
+     }
+     /// A conservative view for geometry built before TAA chooses this frame's
+     /// jitter. Cover a whole rendered pixel on each side, at the configured
+@@ -7058,7 +7069,9 @@ impl Renderer {
+         let size = self
+             .world_post
+             .taa_render_size([self.config.width, self.config.height]);
+-        self.asked_world_views(taa_frustum(views.cull().view_proj(bob), size))
++        self.asked_world_views(
++            taa_frustum(views.cull().view_proj(bob), size).warped(self.world_warp),
++        )
+     }
+     fn screen_view(&self, fov_degrees: f32, yaw: f32, pitch: f32, far: f32) -> View {
+         let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
+@@ -7195,6 +7208,7 @@ impl Renderer {
+     }
+     #[horizon_mod_api_macros::replaceable]
+     pub fn render(&mut self, frame: &Frame) -> Result<bool> {
++        self.world_warp = frame.world_warp.filter(WorldWarp::is_valid);
+         // A lost device cannot accept uploads either. Leave recovery to the
+         // owner instead of submitting atlas patches to the invalid device.
+         if self.device_lost() {
+@@ -7701,6 +7715,7 @@ impl Renderer {
+             hdr_settings,
+             view_origin: [0.0; 4],
+             world_view: [0.0; 4],
++            world_warp: WorldWarp::uniform(frame.world_warp),
+         };
+         self.uploads
+             .buffer(&mut encoder, &self.globals, 0, bytemuck::bytes_of(&globals));
+@@ -7786,7 +7801,9 @@ impl Renderer {
+         let cull_proj = views.cull().view_proj(pose);
+         let view = Frustum {
+             planes: frustum(cull_proj),
+-        };
++            warp: None,
++        }
++        .warped(frame.world_warp);
+         let camera = frame.camera;
+         let camera_section = camera_section(camera, self.layout.min_y());
+         // The water mirror draws the same lists: they take in what its camera sees too
+@@ -7799,6 +7816,7 @@ impl Renderer {
+                 cull_proj,
+                 plane - frame.camera.y as f32,
+             )),
++            warp: None,
+         });
+         // Solid quads facing away from the eye are left out: the bob moves
+         // the eye off `camera`, so it is found from the projection. With the mirror, those
+@@ -7866,7 +7884,10 @@ impl Renderer {
+         // still switch GPU culling off.
+         let radius = (frame.detail_distance / 16.0) as i32;
+         let displaced = self.executor.is_some_and(|c| c.displacement);
++        // A warped world is culled on the CPU, whose tests bend each box (`Frustum::warped`);
++        // GPU culling's boxes stay flat.
+         let mut gpu_frame = self.gpu_culling.is_some()
++            && frame.world_warp.is_none()
+             && !msaa_on
+             && !frame.title
+             && !pack_terrain
+@@ -7988,6 +8009,7 @@ impl Renderer {
+                     let all = ShadowCull {
+                         light: Frustum {
+                             planes: [glam::Vec4::W; 6],
++                            warp: None,
+                         },
+                         casters: None,
+                         reach: v.distance,
+@@ -8170,7 +8192,9 @@ impl Renderer {
+             .cull
+             .as_mut()
+             .filter(|c| {
++                // Its test boxes are drawn flat: a warped world would hide what it draws bent.
+                 self.cull_on
++                    && frame.world_warp.is_none()
+                     && !msaa_on
+                     && !frame.title
+                     && !pack_terrain
+@@ -11756,7 +11780,7 @@ pub use view_frustum::Frustum;
+ 
+ #[cfg(feature = "test-support")]
+ pub fn test_frustum(planes: [Vec4; 6]) -> JoinedFrusta {
+-    JoinedFrusta::new(Frustum { planes }, [])
++    JoinedFrusta::new(Frustum { planes, warp: None }, [])
+ }
+ /// Vanilla's `Projection`: reversed depth (near maps to 1, far to 0, tests
+ /// are GREATER_THAN_OR_EQUAL), which keeps far faces a hair apart, like
+@@ -11963,6 +11987,7 @@ mod tests {
+                 let guarded = taa_frustum(matrix, size);
+                 let ordinary = Frustum {
+                     planes: frustum(matrix),
++                    warp: None,
+                 };
+                 for x in [-1.0, 1.0] {
+                     for y in [-1.0, 1.0] {
+@@ -12009,6 +12034,7 @@ mod tests {
+             let matrix = world_projection(70.0, 16.0 / 9.0, 512.0) * pose;
+             let view = Frustum {
+                 planes: frustum(matrix),
++                warp: None,
+             };
+             for size in [[1, 1], [320, 180], [1280, 720], [3840, 2160]] {
+                 for (x, y) in [(-1.0, 1.0), (1.0, -1.0)] {
+@@ -13888,6 +13914,7 @@ mod shadow_caster_tests {
+         let cull = ShadowCull {
+             light: Frustum {
+                 planes: [Vec4::W; 6],
++                warp: None,
+             },
+             casters: Some(shadow_casters(camera, light)),
+             reach: None,
+@@ -13935,6 +13962,7 @@ mod shadow_caster_tests {
+             let cull = ShadowCull {
+                 light: Frustum {
+                     planes: [Vec4::W; 6],
++                    warp: None,
+                 },
+                 casters: Some(shadow_casters(camera, Vec3::Y)),
+                 reach: None,
+@@ -13970,6 +13998,7 @@ mod shadow_caster_tests {
+             let cull = ShadowCull {
+                 light: Frustum {
+                     planes: [Vec4::W; 6],
++                    warp: None,
+                 },
+                 casters: None,
+                 reach: Some(reach),
+@@ -13999,6 +14028,7 @@ mod shadow_caster_tests {
+             * Mat4::look_to_rh(Vec3::ZERO, Vec3::Y, Vec3::Z);
+         let view = Frustum {
+             planes: frustum(up),
++            warp: None,
+         };
+         // The section east of the camera's, y 0..16, with ground only in its lowest 2 blocks.
+         let mut sections = resident::Resident::<()>::default();
+@@ -14011,6 +14041,7 @@ mod shadow_caster_tests {
+         };
+         let all = Frustum {
+             planes: [Vec4::W; 6],
++            warp: None,
+         };
+         let shadow = ShadowCull {
+             light: all,
+@@ -14086,6 +14117,7 @@ mod shadow_caster_tests {
+             let cull = ShadowCull {
+                 light: Frustum {
+                     planes: [Vec4::W; 6],
++                    warp: None,
+                 },
+                 casters: Some(shadow_casters(camera, Vec3::Y)),
+                 reach: None,
+diff --git a/crates/horizon-client-render/src/gfx/capture.rs b/crates/horizon-client-render/src/gfx/capture.rs
+index 86b01ec255..e8c0e3aae6 100644
+--- a/crates/horizon-client-render/src/gfx/capture.rs
++++ b/crates/horizon-client-render/src/gfx/capture.rs
+@@ -514,6 +514,8 @@ impl Scene {
+             shadow_cache: false,
+             distance: f.distance,
+             detail_distance: f.detail_distance,
++            // A capture replays the frame flat: its inputs keep no warp.
++            world_warp: None,
+             depth_far: f.depth_far,
+             underwater: f.underwater,
+             water_plane: f.water_plane,
+diff --git a/crates/horizon-client-render/src/gfx/entity_pixel_test.rs b/crates/horizon-client-render/src/gfx/entity_pixel_test.rs
+index 4b24c712ae..8c1f74e46a 100644
+--- a/crates/horizon-client-render/src/gfx/entity_pixel_test.rs
++++ b/crates/horizon-client-render/src/gfx/entity_pixel_test.rs
+@@ -623,6 +623,7 @@ fn probe_frame(hud: &HudBatch) -> super::Frame<'_> {
+         sky: crate::environment::Sky::default(),
+         distance: 12.0,
+         detail_distance: 12.0,
++        world_warp: None,
+         depth_far: 1000.0,
+         underwater: false,
+         cave_culling: false,
+diff --git a/crates/horizon-client-render/src/gfx/external.rs b/crates/horizon-client-render/src/gfx/external.rs
+index b98ba6ccc0..5f10a5668d 100644
+--- a/crates/horizon-client-render/src/gfx/external.rs
++++ b/crates/horizon-client-render/src/gfx/external.rs
+@@ -506,7 +506,7 @@ pub(super) fn shadow_box(view: &ShadowView) -> Frustum {
+         planes[4] = Vec4::W;
+         planes[5] = Vec4::W;
+     }
+-    Frustum { planes }
++    Frustum { planes, warp: None }
+ }
+ 
+ /// The runs of a section's solid quads the shadow pass draws: every face within the unculled
+diff --git a/crates/horizon-client-render/src/gfx/frustum.rs b/crates/horizon-client-render/src/gfx/frustum.rs
+index 1fe649c045..926b65690a 100644
+--- a/crates/horizon-client-render/src/gfx/frustum.rs
++++ b/crates/horizon-client-render/src/gfx/frustum.rs
+@@ -249,6 +249,7 @@ pub(super) fn shadow_casters(view_proj: Mat4, light: Vec3) -> [Frustum; 2] {
+     }
+     let [a, b] = [0, 6].map(|i| Frustum {
+         planes: planes[i..i + 6].try_into().expect("six planes"),
++        warp: None,
+     });
+     [a, b]
+ }
+@@ -259,6 +260,7 @@ pub(super) fn taa_frustum(view_proj: Mat4, rendered_size: [u32; 2]) -> Frustum {
+     let [x, y] = rendered_size.map(|size| 1.0 / (1.0 + 2.0 / size.max(1) as f32));
+     Frustum {
+         planes: frustum(Mat4::from_scale(Vec3::new(x, y, 1.0)) * view_proj),
++        warp: None,
+     }
+ }
+ 
+diff --git a/crates/horizon-client-render/src/gfx/gpu_culling.rs b/crates/horizon-client-render/src/gfx/gpu_culling.rs
+index 60843f50d2..e0fbbed494 100644
+--- a/crates/horizon-client-render/src/gfx/gpu_culling.rs
++++ b/crates/horizon-client-render/src/gfx/gpu_culling.rs
+@@ -1737,7 +1737,7 @@ mod tests {
+     fn through(m: Mat4) -> (Frustum, Vec3) {
+         let eye = super::super::view::projection_center(m).expect("a perspective");
+         let planes = super::super::frustum(m);
+-        (Frustum { planes }, eye)
++        (Frustum { planes, warp: None }, eye)
+     }
+ 
+     /// A view as `draw_frame` builds one, looking `yaw` and `pitch` out to
+@@ -2690,6 +2690,7 @@ mod tests {
+                 let plane = plane / plane.truncate().length();
+                 let frustum = Frustum {
+                     planes: [plane, Vec4::W, Vec4::W, Vec4::W, Vec4::W, Vec4::W],
++                    warp: None,
+                 };
+                 let walk_keeps = |t: f64| {
+                     let camera = base + normal * t;
+@@ -3515,6 +3516,7 @@ struct Quad {
+         // those of their quads that can face its eye.
+         let all = Frustum {
+             planes: [Vec4::W; 6],
++            warp: None,
+         };
+         let lens = super::super::world_projection(70.0, 16.0 / 9.0, 512.0);
+         let (ahead, eye) = through(lens * crate::camera::view_matrix(0.0, 0.0));
+diff --git a/crates/horizon-client-render/src/gfx/lod.rs b/crates/horizon-client-render/src/gfx/lod.rs
+index 5d6803c64d..53d74c16de 100644
+--- a/crates/horizon-client-render/src/gfx/lod.rs
++++ b/crates/horizon-client-render/src/gfx/lod.rs
+@@ -598,6 +598,7 @@ mod tests {
+                 super::super::world_projection(70.0, 16.0 / 9.0, 8192.0)
+                     * crate::camera::view_matrix(0.0, 0.0),
+             ),
++            warp: None,
+         };
+         // The tile origin is far behind, but its far edge reaches the camera.
+         // Negative world origins therefore remain visible.
+diff --git a/crates/horizon-client-render/src/gfx/pack_post/depth_test.rs b/crates/horizon-client-render/src/gfx/pack_post/depth_test.rs
+index 8edc5bc83e..960c007b9c 100644
+--- a/crates/horizon-client-render/src/gfx/pack_post/depth_test.rs
++++ b/crates/horizon-client-render/src/gfx/pack_post/depth_test.rs
+@@ -599,6 +599,7 @@ pub(super) fn fixture_frame(hud: &HudBatch) -> Frame<'_> {
+         sky: crate::environment::Sky::default(),
+         distance: 12.0,
+         detail_distance: 12.0,
++        world_warp: None,
+         depth_far: 1000.0,
+         underwater: false,
+         cave_culling: false,
+diff --git a/crates/horizon-client-render/src/gfx/pack_post/destination_tests.rs b/crates/horizon-client-render/src/gfx/pack_post/destination_tests.rs
+index 987a351020..cfcf734276 100644
+--- a/crates/horizon-client-render/src/gfx/pack_post/destination_tests.rs
++++ b/crates/horizon-client-render/src/gfx/pack_post/destination_tests.rs
+@@ -426,6 +426,7 @@ fn fixture_frame(hud: &HudBatch) -> Frame<'_> {
+         sky: crate::environment::Sky::default(),
+         distance: 12.0,
+         detail_distance: 12.0,
++        world_warp: None,
+         depth_far: 1000.0,
+         underwater: false,
+         cave_culling: false,
+diff --git a/crates/horizon-client-render/src/gfx/pack_post/world_target_tests.rs b/crates/horizon-client-render/src/gfx/pack_post/world_target_tests.rs
+index 8a6df2adb2..45b6ae79e8 100644
+--- a/crates/horizon-client-render/src/gfx/pack_post/world_target_tests.rs
++++ b/crates/horizon-client-render/src/gfx/pack_post/world_target_tests.rs
+@@ -400,6 +400,7 @@ fn frame(hud: &HudBatch) -> Frame<'_> {
+         sky: crate::environment::Sky::default(),
+         distance: 12.0,
+         detail_distance: 12.0,
++        world_warp: None,
+         depth_far: 1000.0,
+         underwater: false,
+         cave_culling: false,
+diff --git a/crates/horizon-client-render/src/gfx/pack_uniforms.rs b/crates/horizon-client-render/src/gfx/pack_uniforms.rs
+index 1c84f915d3..85edfe1e79 100644
+--- a/crates/horizon-client-render/src/gfx/pack_uniforms.rs
++++ b/crates/horizon-client-render/src/gfx/pack_uniforms.rs
+@@ -2733,6 +2733,7 @@ pub(super) mod initial_history_tests {
+             sky: crate::environment::Sky::default(),
+             distance: 12.0,
+             detail_distance: 12.0,
++            world_warp: None,
+             depth_far: 1000.0,
+             underwater: false,
+             cave_culling: false,
+diff --git a/crates/horizon-client-render/src/gfx/resident.rs b/crates/horizon-client-render/src/gfx/resident.rs
+index ad79937d5c..66ab26b318 100644
+--- a/crates/horizon-client-render/src/gfx/resident.rs
++++ b/crates/horizon-client-render/src/gfx/resident.rs
+@@ -549,6 +549,7 @@ mod tests {
+                 let view = crate::camera::view_matrix(yaw, pitch);
+                 let frustum = Frustum {
+                     planes: super::super::frustum(projection * view),
++                    warp: None,
+                 };
+                 let mut fast = Vec::new();
+                 // Columns past the distance kept for distant terrain.
+@@ -609,6 +610,7 @@ mod tests {
+         let projection = super::super::world_projection(70.0, 16.0 / 9.0, 512.0);
+         let frustum = Frustum {
+             planes: super::super::frustum(projection * crate::camera::view_matrix(0.0, 5.0)),
++            warp: None,
+         };
+         let inside = r
+             .columns
+@@ -821,6 +823,7 @@ mod tests {
+         ] {
+             let view = Frustum {
+                 planes: super::super::frustum(projection * crate::camera::view_matrix(yaw, pitch)),
++                warp: None,
+             };
+             inside += r
+                 .columns
+@@ -878,6 +881,7 @@ mod tests {
+         let projection = super::super::world_projection(70.0, 16.0 / 9.0, 1024.0);
+         let frustum = Frustum {
+             planes: super::super::frustum(projection * crate::camera::view_matrix(30.0, 35.0)),
++            warp: None,
+         };
+         let (mut old, mut new) = (Duration::MAX, Duration::MAX);
+         let (mut list, mut keys) = (Vec::new(), Vec::new());
+@@ -922,6 +926,7 @@ mod tests {
+         let view = crate::camera::view_matrix(0.0, -60.0);
+         let frustum = Frustum {
+             planes: super::super::frustum(projection * view),
++            warp: None,
+         };
+ 
+         // Tight bounds culls the section whose geometry is entirely outside the frustum
+@@ -986,6 +991,7 @@ mod tests {
+             let view = crate::camera::view_matrix(yaw, pitch);
+             let frustum = Frustum {
+                 planes: super::super::frustum(projection * view),
++                warp: None,
+             };
+ 
+             let mut out_fallback = Vec::new();
+diff --git a/crates/horizon-client-render/src/gfx/view_frustum.rs b/crates/horizon-client-render/src/gfx/view_frustum.rs
+index 8fddd828db..4ea0b02a4f 100644
+--- a/crates/horizon-client-render/src/gfx/view_frustum.rs
++++ b/crates/horizon-client-render/src/gfx/view_frustum.rs
+@@ -1,13 +1,30 @@
+ //! The camera's view frustum, as camera-relative clip planes.
+ 
++use super::world_warp::WorldWarp;
+ use glam::{Vec3, Vec4};
+ 
+ /// Camera-relative clip planes (`Frustum`).
+ #[derive(Clone, Copy, Debug)]
+ pub struct Frustum {
+     pub(super) planes: [Vec4; 6],
++    /// The world warp the world is drawn with (`world_warp`): each test bends its box or point
++    /// first, so what is culled matches what the shaders draw.
++    pub(super) warp: Option<WorldWarp>,
+ }
+ impl Frustum {
++    /// The same planes, testing what `warp` bends.
++    pub fn warped(self, warp: Option<WorldWarp>) -> Self {
++        Self {
++            warp: warp.filter(WorldWarp::is_valid),
++            ..self
++        }
++    }
++    fn bent(&self, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
++        match &self.warp {
++            Some(w) => w.envelope(min, max),
++            None => (min, max),
++        }
++    }
+     /// The camera-relative box `min..max` as six planes, each facing in.
+     pub fn boxed(min: Vec3, max: Vec3) -> Self {
+         let axis = |i: usize| Vec3::AXES[i].extend(0.0);
+@@ -15,10 +32,11 @@ impl Frustum {
+             0 => axis(i / 2) + Vec4::W * -min[i / 2],
+             _ => -axis(i / 2) + Vec4::W * max[i / 2],
+         });
+-        Self { planes }
++        Self { planes, warp: None }
+     }
+     /// Whether the camera-relative box `min..max` is at least partly inside.
+     pub fn intersects(&self, min: Vec3, max: Vec3) -> bool {
++        let (min, max) = self.bent(min, max);
+         !self.planes.iter().any(|p| {
+             let sign = p.truncate().cmpge(Vec3::ZERO);
+             let v = Vec3::select(sign, max, min);
+@@ -32,6 +50,10 @@ impl Frustum {
+         if !center.is_finite() || !radius.is_finite() || radius < 0.0 {
+             return true;
+         }
++        if let Some(w) = &self.warp {
++            let (min, max) = w.envelope(center - radius, center + radius);
++            return self.warped(None).intersects(min, max);
++        }
+         !self
+             .planes
+             .iter()
+@@ -43,6 +65,7 @@ impl Frustum {
+         if !min.is_finite() || !max.is_finite() || !min.cmple(max).all() {
+             return true;
+         }
++        let (min, max) = self.bent(min, max);
+         !self.planes[4..].iter().any(|p| {
+             let sign = p.truncate().cmpge(Vec3::ZERO);
+             let v = Vec3::select(sign, max, min);
+@@ -54,6 +77,7 @@ impl Frustum {
+     /// grows from this box's nearest corner to the inner box's farthest, and
+     /// rounding keeps that order.
+     pub fn contains(&self, min: Vec3, max: Vec3) -> bool {
++        let (min, max) = self.bent(min, max);
+         self.planes.iter().all(|p| {
+             let sign = p.truncate().cmpge(Vec3::ZERO);
+             let v = Vec3::select(sign, min, max);
+@@ -67,6 +91,7 @@ impl Frustum {
+         if !point.is_finite() {
+             return true;
+         }
++        let point = self.warp.map_or(point, |w| w.point(point));
+         self.planes
+             .iter()
+             .all(|plane| plane.truncate().dot(point) + plane.w >= 0.0)
+@@ -94,13 +119,14 @@ impl Frustum {
+         for plane in &mut planes {
+             plane.w += blocks * plane.truncate().dot(axis);
+         }
+-        Frustum { planes }
++        Frustum { planes, ..*self }
+     }
+     /// The frustum of a camera-relative `view_proj`, for tests outside this module.
+     #[cfg(test)]
+     pub(crate) fn from_view_projection(view_proj: glam::Mat4) -> Frustum {
+         Frustum {
+             planes: super::frustum(view_proj),
++            warp: None,
+         }
+     }
+ }
+diff --git a/crates/horizon-client-render/src/gfx/view_sections.rs b/crates/horizon-client-render/src/gfx/view_sections.rs
+index 3968b93fad..73cea537bf 100644
+--- a/crates/horizon-client-render/src/gfx/view_sections.rs
++++ b/crates/horizon-client-render/src/gfx/view_sections.rs
+@@ -129,6 +129,7 @@ fn view_sections<T>(
+ ) {
+     let own = Frustum {
+         planes: frustum(ViewCamera::new(view, view.camera, far).own_view_proj),
++        warp: None,
+     };
+     sections.visible(view.camera, radius, &own, |_| true, |_, _| false, out);
+     for v in out.iter_mut() {
+@@ -167,6 +168,7 @@ impl Renderer {
+         sections.asked = true;
+         let views = sections.views.views().iter().map(|v| Frustum {
+             planes: super::frustum(ViewCamera::new(v, camera, far).view_proj),
++            warp: None,
+         });
+         let seen = JoinedFrusta::new(frustum, views);
+         sections.seen = Some(seen);
+diff --git a/crates/horizon-client-render/src/gfx/world_views.rs b/crates/horizon-client-render/src/gfx/world_views.rs
+index 07b5c537cb..07652564f1 100644
+--- a/crates/horizon-client-render/src/gfx/world_views.rs
++++ b/crates/horizon-client-render/src/gfx/world_views.rs
+@@ -213,6 +213,8 @@ impl Renderer {
+                 outline_params: super::outline_params(view.size[0], view.size[1]),
+                 view_origin: [camera.offset.x, camera.offset.y, camera.offset.z, 0.0],
+                 world_view: camera.world_view,
++                // The warp is the screen camera's: a mod's own camera sees the world flat.
++                world_warp: [0.0; 4],
+                 ..lists.globals
+             };
+             self.uploads
+diff --git a/crates/horizon-client-render/src/gfx/world_warp.rs b/crates/horizon-client-render/src/gfx/world_warp.rs
+new file mode 100644
+index 0000000000..0177e9d3ac
+--- /dev/null
++++ b/crates/horizon-client-render/src/gfx/world_warp.rs
+@@ -0,0 +1,156 @@
++//! A world warp: the camera-relative bend the world shaders give every world vertex before the
++//! projection, and the envelope the CPU culls a box by once it is bent.
++//!
++//! The one kind is a cylinder whose axis runs along Z above the camera: a block `x` blocks
++//! along X from the camera turns `x / radius` radians about the axis, as on the inside of a
++//! ring (a ringworld mod's world). `eye_radius` is the camera's distance from the axis. The
++//! world's own coordinates, collision and simulation are untouched: only what is drawn bends.
++//! With no warp, every shader and test behaves as before.
++
++use glam::Vec3;
++
++/// A cylinder bend of camera-relative positions (see the module docs).
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct WorldWarp {
++    /// Blocks along X per radian: the circumference over 2π.
++    pub radius: f32,
++    /// The camera's distance below the axis, in blocks. Positive: the world curves up,
++    /// away from the camera, as inside a ring.
++    pub eye_radius: f32,
++}
++
++impl WorldWarp {
++    /// The warp as `Globals.world_warp`: x 1 with a warp, y its radius, z the eye's radius.
++    /// All zero without one, which the shaders read as no warp.
++    pub fn uniform(warp: Option<WorldWarp>) -> [f32; 4] {
++        match warp {
++            Some(w) if w.is_valid() => [1.0, w.radius, w.eye_radius, 0.0],
++            _ => [0.0; 4],
++        }
++    }
++
++    /// Finite, with a radius a shader can divide by.
++    pub fn is_valid(&self) -> bool {
++        self.radius.is_finite() && self.eye_radius.is_finite() && self.radius >= 1.0
++    }
++
++    /// Where the camera-relative point `p` is drawn: terrain.wgsl's `world_warp_point`.
++    pub fn point(&self, p: Vec3) -> Vec3 {
++        let angle = p.x / self.radius;
++        let s = self.eye_radius - p.y;
++        Vec3::new(s * angle.sin(), self.eye_radius - s * angle.cos(), p.z)
++    }
++
++    /// The smallest box holding every point of the camera-relative box `min..max` once bent.
++    ///
++    /// A bent point is `s·sin a`, `e − s·cos a` with `s = e − y` and `a = x / radius`: linear in
++    /// `s`, so its extremes over the box lie at `s`'s two ends, and over `a` at its ends or at
++    /// the quarter turns between them, where sine or cosine peaks.
++    pub fn envelope(&self, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
++        if !min.is_finite() || !max.is_finite() {
++            return (min, max);
++        }
++        let (a0, a1) = (min.x / self.radius, max.x / self.radius);
++        let (s0, s1) = (self.eye_radius - max.y, self.eye_radius - min.y);
++        let mut angles = [a0, a1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
++        let mut count = 2;
++        let quarter = std::f32::consts::FRAC_PI_2;
++        let first = (a0 / quarter).ceil() as i64;
++        let last = (a1 / quarter).floor() as i64;
++        // Past a full turn every value is reached: four quarter turns cover them all.
++        for k in first..=last.min(first + 7) {
++            angles[count] = k as f32 * quarter;
++            count += 1;
++        }
++        let mut lo = Vec3::splat(f32::INFINITY);
++        let mut hi = Vec3::splat(f32::NEG_INFINITY);
++        for &a in &angles[..count] {
++            let (sin, cos) = a.sin_cos();
++            for s in [s0, s1] {
++                let x = s * sin;
++                let y = self.eye_radius - s * cos;
++                lo = lo.min(Vec3::new(x, y, min.z));
++                hi = hi.max(Vec3::new(x, y, max.z));
++            }
++        }
++        (lo, hi)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    // A 16384-block ring seen from 64 blocks above its reference surface.
++    const RING: WorldWarp = WorldWarp {
++        radius: 2607.594,
++        eye_radius: 2607.594,
++    };
++
++    #[test]
++    fn the_camera_and_points_straight_below_it_stay_put() {
++        assert_eq!(RING.point(Vec3::ZERO), Vec3::ZERO);
++        let below = RING.point(Vec3::new(0.0, -20.0, 5.0));
++        assert!((below - Vec3::new(0.0, -20.0, 5.0)).length() < 1e-3);
++    }
++
++    #[test]
++    fn far_ground_rises_as_on_the_inside_of_a_ring() {
++        // Half a lap away the ground is overhead: the ring's diameter above the camera's feet.
++        let half = std::f32::consts::PI * RING.radius;
++        let opposite = RING.point(Vec3::new(half, 0.0, 0.0));
++        assert!(
++            (opposite.y - 2.0 * RING.eye_radius).abs() < 0.5,
++            "{opposite}"
++        );
++        assert!(opposite.x.abs() < 0.5, "{opposite}");
++        // A quarter lap away it is level with the axis, one eye radius up and across.
++        let quarter = RING.point(Vec3::new(half / 2.0, 0.0, 0.0));
++        assert!((quarter.y - RING.eye_radius).abs() < 0.5, "{quarter}");
++        assert!((quarter.x - RING.eye_radius).abs() < 0.5, "{quarter}");
++    }
++
++    #[test]
++    fn the_envelope_holds_every_bent_point_of_the_box() {
++        let boxes = [
++            (Vec3::new(100.0, -64.0, -8.0), Vec3::new(116.0, -48.0, 8.0)),
++            (
++                Vec3::new(-3000.0, -10.0, 0.0),
++                Vec3::new(5000.0, 30.0, 16.0),
++            ),
++            (
++                Vec3::new(-20000.0, -64.0, 0.0),
++                Vec3::new(20000.0, 300.0, 16.0),
++            ),
++        ];
++        for (min, max) in boxes {
++            let (lo, hi) = RING.envelope(min, max);
++            for i in 0..=40 {
++                for j in 0..=8 {
++                    let p = Vec3::new(
++                        min.x + (max.x - min.x) * i as f32 / 40.0,
++                        min.y + (max.y - min.y) * j as f32 / 8.0,
++                        min.z,
++                    );
++                    let q = RING.point(p);
++                    let slack = Vec3::splat(1e-2 * (1.0 + q.abs().max_element()));
++                    assert!(
++                        q.cmpge(lo - slack).all() && q.cmple(hi + slack).all(),
++                        "{p} -> {q} not in {lo}..{hi}"
++                    );
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn no_warp_is_all_zero_in_the_uniform() {
++        assert_eq!(WorldWarp::uniform(None), [0.0; 4]);
++        let tiny = WorldWarp {
++            radius: 0.0,
++            eye_radius: 1.0,
++        };
++        assert_eq!(WorldWarp::uniform(Some(tiny)), [0.0; 4]);
++        assert_eq!(WorldWarp::uniform(Some(RING))[0], 1.0);
++    }
++}
+diff --git a/crates/horizon-client-render/src/terrain.wgsl b/crates/horizon-client-render/src/terrain.wgsl
+index b32864f7fa..1529e655e9 100644
+--- a/crates/horizon-client-render/src/terrain.wgsl
++++ b/crates/horizon-client-render/src/terrain.wgsl
+@@ -46,8 +46,21 @@ struct Globals {
+     // mirrored (its screen runs right to left), else 1; y the clip-space depth its clip plane's
+     // entities come forward (`fs_entity_clipped`), 0 without one; z 1 with a clip plane.
+     world_view: vec4<f32>,
++    // The world warp (gfx/world_warp.rs): x 1 with one, y its radius, z the eye's radius.
++    world_warp: vec4<f32>,
+ }
+ @group(0) @binding(0) var<uniform> globals: Globals;
++// The world warp (gfx/world_warp.rs, `Globals.world_warp`): the bend a curved world, such as a
++// ringworld mod's, gives every camera-relative world position before the projection. A block
++// `p.x` blocks along X turns `p.x / y` radians about an axis `z` blocks above the camera. x 0
++// is no warp: the position comes back as it is.
++fn world_warp_point(p: vec3<f32>) -> vec3<f32> {
++    let w = globals.world_warp;
++    if w.x == 0.0 { return p; }
++    let a = p.x / w.y;
++    let s = w.z - p.y;
++    return vec3(s * sin(a), w.z - s * cos(a), p.z);
++}
+ @group(0) @binding(1) var sprites: texture_2d_array<f32>;
+ @group(0) @binding(2) var sprite_sampler: sampler;
+ @group(0) @binding(3) var lightmap: texture_2d<f32>;
+@@ -675,7 +688,7 @@ fn terrain_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f3
+     light: vec2<u32>, origin: vec3<f32>, w: f32) -> TerrainOut {
+     let pos = position + origin;
+     var out: TerrainOut;
+-    out.clip = fade_depth(globals.view_proj * vec4(pos, 1.0), w);
++    out.clip = fade_depth(globals.view_proj * vec4(world_warp_point(pos), 1.0), w);
+     out.local = position;
+     out.uv = uv;
+     out.layer = layer;
+@@ -875,7 +888,7 @@ struct NativeFluidOut {
+     if globals.colored_count.x > 0u {
+         lit = vec4(min(lit.rgb + color.rgb * native_colored_light(position), vec3(1.0)), lit.a);
+     }
+-    return NativeFluidOut(globals.view_proj * vec4(position, 1.0), uv, lit, u32(sprite.x),
++    return NativeFluidOut(globals.view_proj * vec4(world_warp_point(position), 1.0), uv, lit, u32(sprite.x),
+         length(position), max(length(position.xz), abs(position.y)));
+ }
+ @fragment fn fs_native_fluid(in: NativeFluidOut) -> @location(0) vec4<f32> {
+@@ -906,7 +919,7 @@ struct NativeModelOut {
+     if globals.colored_count.x > 0u {
+         lit = vec4(min(lit.rgb + color.rgb * native_colored_light(position), vec3(1.0)), lit.a);
+     }
+-    return NativeModelOut(globals.view_proj * vec4(position, 1.0), uv, lit, layer >> 16u,
++    return NativeModelOut(globals.view_proj * vec4(world_warp_point(position), 1.0), uv, lit, layer >> 16u,
+         length(position), max(length(position.xz), abs(position.y)),
+         vec3(normal_xy, bitcast<f32>(normal_z)));
+ }
+diff --git a/crates/horizon-client-render/src/visbuffer.wgsl b/crates/horizon-client-render/src/visbuffer.wgsl
+index afaca9f497..e82b62e791 100644
+--- a/crates/horizon-client-render/src/visbuffer.wgsl
++++ b/crates/horizon-client-render/src/visbuffer.wgsl
+@@ -84,7 +84,7 @@ struct VisIdOut {
+         return out;
+     }
+     let position = bitcast<vec3<f32>>(s.c.p);
+-    out.clip = fade_depth(globals.view_proj * vec4(position + origin.xyz, 1.0), origin.w);
++    out.clip = fade_depth(globals.view_proj * vec4(world_warp_point(position + origin.xyz), 1.0), origin.w);
+     out.id = vis_id(page, s);
+     return out;
+ }
+@@ -118,7 +118,7 @@ struct VisCutoutOut {
+     let uv = vec2(s.c.r.x & 0xffffu, s.c.r.x >> 16u);
+     let light = vec2((s.c.r.y >> 16u) & 0xffu, s.c.r.y >> 24u);
+     let pos = position + origin.xyz;
+-    out.clip = fade_depth(globals.view_proj * vec4(pos, 1.0), origin.w);
++    out.clip = fade_depth(globals.view_proj * vec4(world_warp_point(pos), 1.0), origin.w);
+     out.id = vis_id(page, s);
+     out.uv = terrain_uv(uv, origin.w);
+     out.layer = layer;
+@@ -353,10 +353,10 @@ fn vis_corner(position: vec3<u32>, rest: vec3<u32>, origin: vec4<f32>) -> Terrai
+         p3 = vec3(q4.z, q4.w, q5.x);
+         r3 = q5.yzw;
+     }
+-    let c0 = (globals.view_proj * vec4(bitcast<vec3<f32>>(p0) + origin.xyz, 1.0)).xyw;
+-    let c1 = (globals.view_proj * vec4(bitcast<vec3<f32>>(p1) + origin.xyz, 1.0)).xyw;
+-    let c2 = (globals.view_proj * vec4(bitcast<vec3<f32>>(p2) + origin.xyz, 1.0)).xyw;
+-    let c3 = (globals.view_proj * vec4(bitcast<vec3<f32>>(p3) + origin.xyz, 1.0)).xyw;
++    let c0 = (globals.view_proj * vec4(world_warp_point(bitcast<vec3<f32>>(p0) + origin.xyz), 1.0)).xyw;
++    let c1 = (globals.view_proj * vec4(world_warp_point(bitcast<vec3<f32>>(p1) + origin.xyz), 1.0)).xyw;
++    let c2 = (globals.view_proj * vec4(world_warp_point(bitcast<vec3<f32>>(p2) + origin.xyz), 1.0)).xyw;
++    let c3 = (globals.view_proj * vec4(world_warp_point(bitcast<vec3<f32>>(p3) + origin.xyz), 1.0)).xyw;
+     // The quad's triangles are 0 1 2 and 0 2 3 (`Renderer::quad_indices`, flatten.wgsl),
+     // either side of the diagonal 0 2. Corner 1's weight in 0 1 2 is `vis_bary`'s row
+     // cross(c2, c0) over the sum of the rows, whose sign is that of the triangle's determinant
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 6442b0281a..ad5429a122 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -7875,6 +7875,13 @@ impl Game<'_> {
+         })
+     }
+ 
++    /// How this frame bends the world it draws (`gfx::WorldWarp`), seen from the camera at
++    /// `camera`: never, in vanilla. A mod whose world is curved, such as a ringworld, replaces
++    /// this with a `[[native.mixin]]`; culling and every world shader follow its answer.
++    fn frame_world_warp(&self, camera: glam::DVec3) -> Option<horizon_client::gfx::WorldWarp> {
++        let _ = camera;
++        None
++    }
+     /// Build the complete frame before handing its borrowed geometry and lighting to
+     /// the consumer. Tests use the same boundary as GPU submission.
+     fn render_with(
+@@ -8613,6 +8620,11 @@ impl Game<'_> {
+             shadow_cache: self.settings.horizon.shadow_cache,
+             distance,
+             detail_distance: (self.streaming.radius * 16) as f32,
++            world_warp: if title {
++                None
++            } else {
++                self.frame_world_warp(camera)
++            },
+             depth_far,
+             underwater,
+             water_plane: if title
+diff --git a/crates/horizon-client/src/game/runtime/loading_window.rs b/crates/horizon-client/src/game/runtime/loading_window.rs
+index d7a126d97a..dbc2d88865 100644
+--- a/crates/horizon-client/src/game/runtime/loading_window.rs
++++ b/crates/horizon-client/src/game/runtime/loading_window.rs
+@@ -207,6 +207,7 @@ pub(super) fn loading_frame(hud: &HudBatch) -> Frame<'_> {
+         shadow_cache: false,
+         distance: 12.0,
+         detail_distance: 12.0,
++        world_warp: None,
+         depth_far: 1000.0,
+         underwater: false,
+         water_plane: None,

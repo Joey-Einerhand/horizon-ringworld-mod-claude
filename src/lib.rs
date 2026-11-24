@@ -1,0 +1,562 @@
+//! Horizon-Ringworld: the Overworld as a ring. The launcher compiles this crate against the pinned
+//! game and calls the hooks below (docs/modding/src/start/writing-hooks.md in the Horizon repo).
+//!
+//! `ring` is the pure model (mostly ported from RingWorld, MPL-2.0); `state` holds what the running
+//! game has loaded; this file connects them to the game.
+
+use mod_api::{
+    self, AttachmentCodec, AttachmentError, AttachmentType, BlockEdit, BlockRun, BlockState,
+    ChunkLoadEvent, Command, Compound, Config, ConfigKind, ConfigLoadingEvent, ConfigPath,
+    ConfigReloadingEvent, CreateSpawnPositionEvent, Flow, Heightmap, Holder, Hooks,
+    HostBlockStates, HostSide, LevelLoadEvent, PlayerLoggedInEvent, RegisterCommandsEvent,
+    RegisterConfigsEvent, Registrar, RegistrationContext, RunModCommandEvent, ServerHost,
+    ServerStartedEvent, ServerStoppedEvent, ServerTickEvent, ServerTickPhase, StateConstraint,
+    StatePredicate, Tag, Text,
+};
+
+pub mod generator;
+pub mod ring;
+mod state;
+
+use ring::{RingError, config::RingWorldConfig, persist, settings::RingWorldSettings};
+
+const MOD_ID: &str = "ringworld";
+/// The mod's version, as in `horizon-mod.toml` and `Cargo.toml` (the launcher's rustc sets no
+/// `CARGO_PKG_VERSION`; a test keeps the three equal).
+pub const VERSION: &str = "0.1.0";
+const OVERWORLD: &str = "minecraft:overworld";
+/// Ticks before an exterior chunk is cleared once more (water flowing in from neighbours).
+const RECLEAR_DELAY_TICKS: u64 = 100;
+
+/// Saved on each Overworld chunk once it has its ring shape, so a chunk that unloaded before its turn
+/// (or was generated before the ring existed) gets it on its next load, and none gets it twice.
+static SHAPED: AttachmentType<bool> = AttachmentType {
+    namespace: MOD_ID,
+    name: "shaped",
+    default: || false,
+    codec: Some(AttachmentCodec {
+        encode: |shaped| Ok([("shaped".into(), Tag::Int(i32::from(*shaped)))].into()),
+        decode: |data: &Compound| match data.get(&"shaped".into()) {
+            Some(Tag::Int(v)) => Ok(*v != 0),
+            _ => Err(AttachmentError::Decode),
+        },
+    }),
+    copy_on_death: false,
+    sync: false,
+};
+/// How many new chunks get their ring shape per server tick: those by a wall or outside the band
+/// (they show the generator's terrain until then), and the inner ones (only their floor changes).
+const URGENT_CHUNKS_PER_TICK: usize = 64;
+const CHUNKS_PER_TICK: usize = 8;
+/// The Overworld's sea level: spring water left over the walls' faces is cleared above it.
+const SEA_LEVEL: i32 = 63;
+
+#[derive(Default)]
+struct Mod;
+
+#[mod_api::horizon_mod]
+impl Hooks for Mod {
+    /// The density nodes the `ring-final-density` mixin bounds the Overworld's terrain with.
+    fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
+        registrar.register_density_function_type(generator::CEILING, generator::BoundType::CEILING);
+        registrar.register_density_function_type(generator::FLOOR, generator::BoundType::FLOOR);
+        registrar.register_density_function_type(generator::FADE, generator::BoundType::FADE);
+    }
+
+    /// `config/ringworld.properties`, RingWorld's bootstrap file, written with the defaults when missing.
+    fn register_configs(&self, _: HostSide, event: &mut RegisterConfigsEvent<'_>) {
+        let default = RingWorldConfig::default()
+            .to_properties("RingWorld bootstrap settings. Change before first world load only.");
+        event
+            .configs
+            .push(Config::new(MOD_ID, ConfigKind::Common, &default).file(ring::config::FILE_NAME));
+    }
+
+    fn config_loading(&self, _: HostSide, event: &mut ConfigLoadingEvent<'_>) {
+        if event.config.mod_id == MOD_ID {
+            state::set_config(RingWorldConfig::parse(&event.config.text));
+        }
+    }
+
+    fn config_reloading(&self, _: HostSide, event: &mut ConfigReloadingEvent<'_>) {
+        if event.config.mod_id == MOD_ID {
+            state::set_config(RingWorldConfig::parse(&event.config.text));
+        }
+    }
+
+    /// Vanilla picks a spawn only for a new world: the moment to decide whether it is a ring, and to
+    /// save its settings for good.
+    fn create_spawn_position(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut CreateSpawnPositionEvent<'_>,
+    ) -> Flow {
+        state::debug::bump(&state::debug::SPAWN_HOOK, 1);
+        let world = create_world_settings(host);
+        let ring = matches!(world, state::World::Ring(_));
+        state::set_world(world);
+        if !ring {
+            // The chunks held while it was undecided stay vanilla.
+            state::clear_chunks();
+            return Flow::Continue;
+        }
+        // Vanilla's spawn search could settle outside the band, over the void: spawn on the band's centre
+        // line instead (RingWorld's bootstrap spawn). New players still land on a safe surface around it.
+        *event.position = [0, 64, 0];
+        state::debug::set_spawn(*event.position);
+        state::set_spawn_to_surface(true);
+        Flow::Cancel
+    }
+
+    /// The Overworld opened, before any of its chunks: read its saved settings, if it is a ring, so the
+    /// chunks generated around the spawn get their rim pass too.
+    fn level_load(&self, host: &mut dyn ServerHost, event: &mut LevelLoadEvent<'_>) {
+        if event.dimension == OVERWORLD && !state::world_known() {
+            state::set_world(match load_world_settings(host) {
+                // No settings yet: a new world may still become a ring when its spawn is chosen.
+                state::World::NotARing => state::World::Undecided,
+                world => world,
+            });
+        }
+    }
+
+    /// Whatever opened without an Overworld load first still gets its settings.
+    fn server_started(&self, host: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
+        match state::world() {
+            state::World::Unknown => state::set_world(load_world_settings(host)),
+            // Opened, no spawn was chosen (not a new world), and no settings: vanilla.
+            state::World::Undecided => {
+                state::set_world(state::World::NotARing);
+                state::clear_chunks();
+            }
+            _ => {}
+        }
+        if state::spawn_to_surface() {
+            spawn_on_surface(host);
+        }
+    }
+
+    fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut ServerStoppedEvent) {
+        state::clear_world();
+    }
+
+    /// A new Overworld chunk of a ring world: queued, its blocks are only safe to change next tick.
+    fn chunk_load(&self, host: &mut dyn ServerHost, event: &mut ChunkLoadEvent<'_>) {
+        use state::debug::*;
+        bump(&CHUNK_EVENTS, 1);
+        dimension(event.dimension);
+        if event.dimension != OVERWORLD {
+            return;
+        }
+        if event.new {
+            bump(&NEW_OVERWORLD_CHUNKS, 1);
+        }
+        let wanted = match state::world() {
+            // Any chunk of a ring that has no shape yet: new, or saved before its pass ran.
+            state::World::Ring(_) => !SHAPED
+                .has(host, Holder::Chunk(event.chunk))
+                .unwrap_or(false),
+            // Before a new world knows it is a ring, its new chunks are held.
+            state::World::Undecided => event.new,
+            _ => false,
+        };
+        if wanted {
+            bump(&QUEUED, 1);
+            let urgent = match state::world() {
+                state::World::Ring(s) => !rim_spec(&s, -64, 384).is_inner_chunk(event.chunk[1]),
+                _ => true,
+            };
+            state::queue_chunk(event.chunk, urgent);
+        }
+    }
+
+    /// Give the chunks generated last tick their ring shape: void outside the band, the rims.
+    fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
+        if !matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
+            return;
+        }
+        let state::World::Ring(settings) = state::world() else {
+            return;
+        };
+        fold_players(host, settings.circumference_blocks());
+        let now = state::tick();
+        let reclears = state::due_reclears(now);
+        let chunks = state::take_chunks(URGENT_CHUNKS_PER_TICK, CHUNKS_PER_TICK);
+        if chunks.is_empty() && reclears.is_empty() {
+            return;
+        }
+        let shape = host
+            .level(OVERWORLD)
+            .and_then(|level| level.dimension_shape(&*host));
+        let (world_min_y, world_height) = shape.map_or((-64, 384), |s| (s.min_y, s.height));
+        let spec = rim_spec(&settings, world_min_y, world_height);
+        for chunk in reclears {
+            // Only while it is loaded: a chunk that left was saved as it was and is shaped already.
+            let runs = spec.plan_chunk(chunk[0], chunk[1]);
+            if let Ok(edit) = block_edit(host, &runs) {
+                let _ = host.edit_blocks(OVERWORLD, &edit);
+            }
+        }
+        for chunk in chunks {
+            use state::debug::*;
+            bump(&PROCESSED, 1);
+            // Marking first tells a loaded chunk from one that already left (no holder to mark).
+            if let Err(e) = SHAPED.set(host, Holder::Chunk(chunk), true) {
+                error(format!(
+                    "chunk {chunk:?}: not marked ({e:?}); shaped on its next load"
+                ));
+                continue;
+            }
+            let runs = spec.plan_chunk(chunk[0], chunk[1]);
+            match block_edit(host, &runs) {
+                Ok(edit) => match host.edit_blocks(OVERWORLD, &edit) {
+                    Ok(changed) => {
+                        bump(&EDITS_OK, 1);
+                        bump(&BLOCKS_CHANGED, changed);
+                        let cells = spec.spring_cells(chunk[0], chunk[1], SEA_LEVEL);
+                        if !cells.is_empty() {
+                            match flowing_water_edit(host, &cells).and_then(|edit| {
+                                host.edit_blocks(OVERWORLD, &edit)
+                                    .map_err(|e| e.to_string())
+                            }) {
+                                Ok(cleared) => bump(&BLOCKS_CHANGED, cleared),
+                                Err(e) => error(format!("chunk {chunk:?}: spring water: {e}")),
+                            }
+                        }
+                        if spec.is_exterior_chunk(chunk[1]) {
+                            state::reclear_at(now + RECLEAR_DELAY_TICKS, chunk);
+                        }
+                    }
+                    Err(e) => {
+                        let _ = SHAPED.set(host, Holder::Chunk(chunk), false);
+                        error(format!("chunk {chunk:?}: edit_blocks: {e}"));
+                    }
+                },
+                Err(e) => {
+                    let _ = SHAPED.set(host, Holder::Chunk(chunk), false);
+                    error(format!("chunk {chunk:?}: {e}"));
+                }
+            }
+        }
+    }
+
+    fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
+        event.commands.push(Command::new("ringworld info"));
+        event.commands.push(Command::op("ringworld debug", 2));
+    }
+
+    fn run_mod_command(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut RunModCommandEvent<'_>,
+    ) -> Flow {
+        let literals: Vec<&str> = event.command.literals.iter().map(String::as_str).collect();
+        match literals.as_slice() {
+            ["ringworld", "info"] => {
+                for line in info_lines() {
+                    let _ = host.commands().feedback(Text::literal(line));
+                }
+                Flow::Cancel
+            }
+            ["ringworld", "debug"] => {
+                for line in debug_lines() {
+                    let _ = host.commands().feedback(Text::literal(line));
+                }
+                Flow::Cancel
+            }
+            _ => Flow::Continue,
+        }
+    }
+
+    /// A player joined the server: greet them.
+    fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
+        let line = format!("ringworld says hello, {}!", event.name);
+        if let Some(player) = host.player(event.player) {
+            let _ = player.tell(host, Text::literal(line));
+        }
+    }
+}
+
+/// Lift a new ring world's spawn from the centre line's placeholder height onto the ground there, so
+/// nobody spawns inside a hill or under the sea floor.
+fn spawn_on_surface(host: &mut dyn ServerHost) {
+    let heights = host.surface_heights(OVERWORLD, &[(0, 0)], Heightmap::MotionBlocking);
+    match heights.ok().and_then(|h| h.first().copied().flatten()) {
+        Some(y) => {
+            if host
+                .commands()
+                .run_command(&format!("setworldspawn 0 {y} 0"))
+            {
+                state::debug::set_spawn([0, y, 0]);
+                state::set_spawn_to_surface(false);
+            } else {
+                state::debug::error("setworldspawn refused".to_owned());
+            }
+        }
+        // Not loaded yet: try again when the next server start or tick has it.
+        None => state::debug::error("spawn column (0, 0) not loaded".to_owned()),
+    }
+}
+
+/// A new world's ring settings, saved in its folder, when the config makes new worlds rings.
+fn create_world_settings(host: &mut dyn ServerHost) -> state::World {
+    let config = match state::config() {
+        Ok(config) => config,
+        Err(error) => return state::World::Failed(format!("config/ringworld.properties: {error}")),
+    };
+    if !config.enabled_for_new_worlds {
+        return state::World::NotARing;
+    }
+    let made = (|| -> Result<RingWorldSettings, RingError> {
+        config.validate_new_world()?;
+        let seed = host
+            .level(OVERWORLD)
+            .and_then(|level| level.seed(&*host))
+            .ok_or_else(|| RingError::new("the Overworld has no seed yet"))?;
+        let settings = RingWorldSettings::for_new_world(
+            config.width_blocks,
+            config.circumference_blocks,
+            seed,
+            config.wall_height_blocks,
+            config.wall_style,
+            config.generation,
+        )?;
+        let path = ConfigPath::new(persist::FILE).map_err(|e| RingError::new(format!("{e:?}")))?;
+        host.world_data_files()
+            .write(&path, persist::encode(&settings).as_bytes())
+            .map_err(|e| RingError::new(format!("could not save the ring settings: {e:?}")))?;
+        Ok(settings)
+    })();
+    match made {
+        Ok(settings) => state::World::Ring(settings),
+        Err(error) => state::World::Failed(error.to_string()),
+    }
+}
+
+/// An existing world's saved ring settings; no file means the world is not a ring.
+fn load_world_settings(host: &mut dyn ServerHost) -> state::World {
+    let Ok(path) = ConfigPath::new(persist::FILE) else {
+        return state::World::Failed("bad settings path".to_owned());
+    };
+    match host.world_data_files().read(&path) {
+        Ok(bytes) => match String::from_utf8(bytes)
+            .map_err(|_| RingError::new("not UTF-8"))
+            .and_then(|t| persist::decode(&t))
+        {
+            Ok(settings) => state::World::Ring(settings),
+            Err(error) => state::World::Failed(format!("saved ring settings: {error}")),
+        },
+        Err(mod_api::ConfigFileError::NotFound) => state::World::NotARing,
+        Err(error) => state::World::Failed(format!("could not read the ring settings: {error:?}")),
+    }
+}
+
+/// What `/ringworld info` says.
+fn info_lines() -> Vec<String> {
+    match state::world() {
+        state::World::Unknown => vec!["RingWorld: no world is open".to_owned()],
+        state::World::Undecided => {
+            vec!["RingWorld: this world's ring status is not decided yet".to_owned()]
+        }
+        state::World::NotARing => vec![
+            "RingWorld: this world is not a ring.".to_owned(),
+            "New worlds become rings with enabledForNewWorlds=true in config/ringworld.properties."
+                .to_owned(),
+        ],
+        state::World::Failed(error) => vec![format!(
+            "RingWorld: this world's ring could not be set up: {error}"
+        )],
+        state::World::Ring(s) => {
+            let g = s.geometry();
+            let report = ring::report::DimensionReport::for_vanilla_overworld(
+                g,
+                s.wall_height_blocks(),
+                s.wall_style().thickness_blocks(),
+            );
+            let mut lines = vec![
+                format!(
+                    "RingWorld: {} × {} blocks ({} × {} chunks), radius {:.2}, diameter {:.2}",
+                    s.circumference_blocks(),
+                    s.width_blocks(),
+                    g.circumference_chunks(),
+                    g.width_chunks(),
+                    g.radius(),
+                    g.diameter()
+                ),
+                format!(
+                    "Band Z {}..{}, rim {} ({}), wall height {}, terrain mapping {}",
+                    g.min_width_z(),
+                    g.max_width_z(),
+                    s.wall_style().concise_label(),
+                    s.wall_style().thickness_blocks(),
+                    s.wall_height_blocks(),
+                    ring::noise_mapping::diagnostic_name(s.terrain_noise_mapping()).unwrap_or("?")
+                ),
+            ];
+            if let Ok(report) = report {
+                lines.push(format!(
+                    "A walking lap takes {:.1} min; the far side spans {:.2}°",
+                    report.normal_walking_lap_seconds() / 60.0,
+                    report.opposite_angular_width_degrees
+                ));
+            }
+            lines
+        }
+    }
+}
+
+fn rim_spec(
+    settings: &RingWorldSettings,
+    world_min_y: i32,
+    world_height: i32,
+) -> ring::rim::RimSpec {
+    ring::rim::RimSpec {
+        geometry: settings.geometry(),
+        style: settings.wall_style(),
+        seed: settings.generator_seed(),
+        wall_height: settings.wall_height_blocks(),
+        world_min_y,
+        world_height,
+    }
+}
+
+/// Air over the flowing water (levels 1 to 15; never a source, so lakes stay) in `cells`.
+fn flowing_water_edit(
+    host: &mut dyn ServerHost,
+    cells: &[(i32, i32, i32, u32)],
+) -> Result<BlockEdit, String> {
+    let water = host
+        .block_key("minecraft:water")
+        .ok_or("unknown block minecraft:water")?;
+    let air = host
+        .block_key(ring::rim::AIR)
+        .ok_or("unknown block minecraft:air")?;
+    let mut edit = BlockEdit::default();
+    edit.palette
+        .push(BlockState::of(&host.block_states(), air, &[]).map_err(|e| format!("air: {e:?}"))?);
+    for level in 1..=15 {
+        edit.filters.push(
+            StatePredicate::block(
+                &host.block_states(),
+                water,
+                &[StateConstraint::new("level", level.to_string())],
+            )
+            .map_err(|e| format!("water level {level}: {e:?}"))?,
+        );
+    }
+    for &(x, z, y, height) in cells {
+        for filter in 0..15 {
+            edit.runs.push(BlockRun {
+                x,
+                z,
+                y,
+                height,
+                surface: None,
+                block: 0,
+                only: Some(filter),
+            });
+        }
+    }
+    Ok(edit)
+}
+
+/// A plan's runs as one bulk edit, each block resolved once.
+fn block_edit(host: &mut dyn ServerHost, runs: &[ring::rim::Run]) -> Result<BlockEdit, String> {
+    let mut edit = BlockEdit::default();
+    let mut names: Vec<&'static str> = Vec::new();
+    let key_of = |host: &dyn ServerHost, name: &str| {
+        host.block_key(name)
+            .ok_or_else(|| format!("unknown block {name}"))
+    };
+    for run in runs {
+        let index = match names.iter().position(|n| *n == run.block) {
+            Some(i) => i,
+            None => {
+                let key = key_of(&*host, run.block)?;
+                edit.palette.push(
+                    BlockState::of(&host.block_states(), key, &[])
+                        .map_err(|e| format!("{}: {e:?}", run.block))?,
+                );
+                names.push(run.block);
+                names.len() - 1
+            }
+        };
+        edit.runs.push(BlockRun {
+            x: run.x,
+            z: run.z,
+            y: run.y,
+            height: run.height,
+            surface: None,
+            block: index as u32,
+            only: None,
+        });
+    }
+    Ok(edit)
+}
+
+/// What `/ringworld debug` says: where the ring pass got to.
+fn debug_lines() -> Vec<String> {
+    use state::debug::*;
+    let world = match state::world() {
+        state::World::Unknown => "unknown".to_owned(),
+        state::World::Undecided => "undecided".to_owned(),
+        state::World::NotARing => "not a ring".to_owned(),
+        state::World::Ring(_) => "ring".to_owned(),
+        state::World::Failed(e) => format!("failed: {e}"),
+    };
+    vec![
+        format!("Horizon-Ringworld {VERSION}"),
+        format!(
+            "world: {world}; spawn hook fired {} time(s), spawn set to {:?}",
+            get(&SPAWN_HOOK),
+            spawn()
+        ),
+        format!(
+            "chunk loads: {} ({} new in the Overworld), queued {}, processed {}",
+            get(&CHUNK_EVENTS),
+            get(&NEW_OVERWORLD_CHUNKS),
+            get(&QUEUED),
+            get(&PROCESSED)
+        ),
+        format!(
+            "edits: {} ok, {} blocks changed, {} failed",
+            get(&EDITS_OK),
+            get(&BLOCKS_CHANGED),
+            get(&EDIT_ERRORS)
+        ),
+        format!("generator: {}", generator()),
+        format!("last error: {}", last_error()),
+        format!("dimensions seen: {}", dimensions().join(", ")),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_version_matches_both_manifests() {
+        assert_eq!(super::VERSION, env!("CARGO_PKG_VERSION"));
+        let manifest = include_str!("../horizon-mod.toml");
+        assert!(manifest.contains(&format!("version = \"{}\"", super::VERSION)));
+    }
+}
+
+/// The loop walked: a player who crossed the seam (X below 0 or at the circumference) moves one
+/// lap back or ahead to the same place in `[0, C)`, where the terrain is the same, keeping their
+/// facing.
+fn fold_players(host: &mut dyn ServerHost, circumference: i32) {
+    for player in host.players().server_players() {
+        let in_overworld = player
+            .dimension(&*host)
+            .is_some_and(|d| d.to_string() == OVERWORLD);
+        if !in_overworld {
+            continue;
+        }
+        let entity = player.entity();
+        let Some([x, y, z]) = entity.position(&*host) else {
+            continue;
+        };
+        if let Some(x) = generator::folded_x(x, circumference) {
+            entity.teleport_to(host, [x, y, z], None);
+        }
+    }
+}

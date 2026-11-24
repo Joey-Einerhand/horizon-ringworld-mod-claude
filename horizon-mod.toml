@@ -1,0 +1,78 @@
+id = "ringworld"
+name = "RingWorld"
+version = "0.1.0"
+description = "Turns the Overworld into a ringworld: a wrapping band you can see curving overhead. Port of Delaser/RingWorld, plus biome belt, atlas, teleport pads and local weather."
+authors = ["Joey Einerhand"]
+# A native mod: Rust in src/, compiled by the launcher against the game build [native] pins, beside data/ and assets/.
+api = "0.2"
+side = "both"
+# registries: "May add blocks, items, mob effects and entity types to your worlds".
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "003f4ed6c261492693f090ee68c048ec02804f60"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+
+# The ring's shape in the world generator: a ring world's Overworld final_density, bounded by the
+# mod's ringworld:ceiling and ringworld:floor density nodes (src/generator.rs), so chunk fill and far
+# terrain both see the band.
+[[native.mixin]]
+id = "ring-final-density"
+target = "horizon_client::game::world_loading::worldgen_overrides_of"
+kind = "RETURN"
+helper = "src/mixins/final_density.rs"
+bindings = [
+    { name = "world_root", ty = "&std::path::Path", value = "world_root" },
+    { name = "resources", ty = "&std::path::Path", value = "resources" },
+    { name = "value", ty = "(horizon_world::worldgen::overrides::WorldgenOverrides, Vec<String>)", value = "$value" },
+]
+
+
+# Far terrain: single player's (and a LAN host's) far-terrain source for the Overworld, wrapped so
+# every column outside the band is empty and every rim column is a wall (src/far_terrain.rs), not the
+# generator's soil, trees and water.
+[[native.module]]
+id = "far-terrain"
+file = "crates/horizon-client/src/game/world/levels.rs"
+name = "rw_far_terrain"
+source = "src/far_terrain.rs"
+
+[[native.mixin]]
+id = "ring-far-terrain"
+target = "horizon_client::game::levels::Game<'_>::lod_source_in"
+# The whole body: it is two lines, and its `?` takes no RETURN injection.
+kind = "OVERWRITE"
+fingerprint = "74d2a2fe040fa2ba58dcbd6500073bd62fb2811e25ce84a64ab99481bf92781e"
+helper = "src/mixins/far_source.rs"
+bindings = [
+    { name = "game", ty = "&Game<'_>", value = "&*self" },
+    { name = "dim", ty = "Dim", value = "dim" },
+]
+
+# The loop's terrain: a ring world's Overworld reads every X/Z noise on a circle of the noise
+# plane (src/generator.rs, `RingNoise`), so terrain, climate and biomes repeat exactly once a
+# circumference and meet at the seam, in chunks and far terrain alike.
+[[native.mixin]]
+id = "ring-coordinate-map"
+target = "horizon_world::worldgen::coordinate_map::coordinate_map_for"
+kind = "OVERWRITE"
+fingerprint = "4870b5d9b41db3732d114200c3fcfdcb129f95323feb62b1356ffa2d6ca6efd8"
+helper = "src/mixins/coordinate_map.rs"
+bindings = [
+    { name = "dimension", ty = "&str", value = "dimension" },
+    { name = "seed", ty = "i64", value = "seed" },
+]
+
+# The loop seen: the Overworld bends along X with a radius of the circumference over 2π, so the
+# ring closes on itself exactly once overhead.
+[[native.mixin]]
+id = "ring-world-warp"
+target = "horizon_client::game::Game<'_>::frame_world_warp"
+kind = "OVERWRITE"
+fingerprint = "63b9385ffebe6c8ce7ac959c14cd9bd04bb32cf119638e8c2b88d2b03c46cd9d"
+helper = "src/mixins/world_warp.rs"
+bindings = [
+    { name = "game", ty = "&Game<'_>", value = "&*self" },
+    { name = "camera", ty = "glam::DVec3", value = "camera" },
+]
