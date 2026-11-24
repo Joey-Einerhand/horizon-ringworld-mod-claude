@@ -104,7 +104,7 @@ ative\source\<sha>`
 |---|---|
 | Dev engine | `E:\horizon`, branch `ringworld/dev` = `003f4ed6c2` (merge of the three PR branches + the hook move) |
 | Installed | `developer-347aa10a86567e554038d3a59c060c2c99aceaf42956f67947bdf7efa48a840b`, mod build `native-003f4ed-64e9deca1d18` in `ringworld-dev` |
-| Prebuilt game | `E:\horizon-prebuilt-003f` (older, unused: `E:\horizon-prebuilt`, `-199`, `-gnu`; safe to delete) |
+| Prebuilt game | `E:\horizon-prebuilt-003f` |
 | Test world | `LoopTest` (seed 12345) in the `ringworld-dev` instance; screenshots `E:\pr-ready-logs\loop\` |
 
 ## Upstream changes (horizon-rust/horizon)
