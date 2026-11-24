@@ -183,6 +183,12 @@ topology, generation, rendering, UI, commands, networking and persistence.
 - [ ] Periodic `locate` results (nearest image), stronghold & monument handling in locate.
 
 ### 3.4 Seam / wraparound gameplay (`src/seam`)
+- [x] **The loop (2026-11-24, in game):** annular noise map mixin (terrain repeats every C: surface 255/256
+      columns match one lap apart), world warp mixin (radius C/2π: the ring closes overhead once), and a
+      stopgap `fold_players` (players teleported ±C when they leave `[0, C)`).
+- [ ] **NEXT: the seamless seam** — plan in [`docs/design/seamless-seam.md`](docs/design/seamless-seam.md):
+      engine periodic levels (canonical storage, silent entity fold, per-player chart), then drop
+      `fold_players`. Fixes items, mobs, fluids and the underground differences (aquifer water, ores).
 - [ ] Canonical server storage X∈[0,C); fold entities that leave the range at end of each Overworld tick;
       vehicles + passengers together; no teleport packets; anti-cheat/movement-validation baseline shift.
 - [ ] Client presentation chart (`presentationX = canonicalX + chartIndex·C`), re-keying of client chunk map;
@@ -635,9 +641,14 @@ Durations are in-game; frequencies tunable.
 - Manual checklist per phase (rendering, UI, LAN, dedicated server) — rendering & sync cannot be proven by tests.
 
 ## 12. Upstream (Horizon) asks — drafts in `docs/upstream/README.md` (branch `ringworld/upstream-drafts`)
+- [ ] **When horizon-rust/horizon is reachable again** (down since 2026-11-24 18:00, spam rate limit): post the
+      #20417 review replies, PR comment and description edits drafted in `E:\pr-ready-logs17-replies.md`
+      (resolve each thread by id); push local `76e6c5ac6d` (coordinate-map hook moved to
+      `worldgen::coordinate_map`) to #20416 with pr_ready rerun + a short comment; merge `origin/main` into
+      `ringworld/world-warp` (jitter `pack` conflict, resolution in that file) and rerun clippy + render tests.
 - [~] **U1** Noise coordinate map (`CoordinateMap`, replaceable `coordinate_map_for`) — drafted, tests pass.
       Follow-up: carver seeding by canonical chunk X.
-- [~] **U2** Periodic-X levels — design doc `docs/design/periodic-levels.md`; needs a maintainer-agreed proposal
+- [~] **U2** Periodic-X levels — NEXT, plan `docs/design/seamless-seam.md`; design doc `docs/design/periodic-levels.md`; needs a maintainer-agreed proposal
       before code. Until then: Tier-A seam in the mod.
 - [~] **U3** World warp (`WorldWarp`, `Game::frame_world_warp`, warped CPU culling) — drafted, tests pass.
       Follow-up: clouds, weather columns, border, outlines, GPU culling under a warp.

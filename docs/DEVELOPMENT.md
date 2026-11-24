@@ -71,6 +71,42 @@ the mod pins a local Horizon instead: branch `ringworld/dev` in `E:\horizon`, a 
    `--version developer-<hash>`. Without that variable the launcher looks for a published SDK and says
    "The mod tools … aren't ready yet".
 
+### What the developer route really needs (learned 2026-11-24)
+
+- `developer-install` also wants `horizon-prepare.exe`, `horizon-server.exe` (built separately: `--bin`
+  narrows every `-p`), `exporters/` and `target/fast/horizon-wasm-std.wasm`; it fails listing them.
+- The prebuilt game must be built with the **windows-gnu** toolchain at `tools/ci/rust-version`
+  (1.99.1), as Horizon's CI does: `rustup toolchain install 1.99.1-x86_64-pc-windows-gnu`, MinGW gcc
+  from MSYS2 (`pacman -S mingw-w64-x86_64-gcc`, then `C:\msys64\mingw64in` first on PATH), and
+  `RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu CARGO_BUILD_JOBS=8 python tools/prebuilt_game.py build E:/horizon-prebuilt-<commit>`
+  into a new, empty folder. MSVC links fail (unresolved game symbols); rustc may crash with 16 jobs.
+- `prebuilt_game.py` builds `git archive HEAD`, not the working tree; its own two local workarounds
+  (only needed with Cargo ≥ 1.100, harmless otherwise, never committed): drop `+ " -D warnings"` from
+  `RUSTFLAGS`, and read the build-script output from `run/stdout` when `output` is missing.
+- The launcher fetches the pinned commit's source from GitHub. For a local commit, fill its cache:
+  `git -c core.autocrlf=false -c core.eol=lf archive --format=tar <sha> | tar -x -C %APPDATA%\horizon-launcher
+ative\source\<sha>`
+  plus a `.horizon-revision` file holding the sha (unpack into a temp folder, then rename).
+- Build: `HORIZON_LAUNCHER_DEVELOPER_SDK=E:\horizon-prebuilt-<commit>` and
+  `horizon-launcher native-build <mod> --instance ringworld-dev --version developer-<hash>` (~45 s).
+- Every OVERWRITE mixin pins `fingerprint = "<sha256 of the target function's span>"`. Put 64 zeros,
+  build, and copy the `got …` value from the E_FINGERPRINT error (one row per build). Re-pin after
+  any engine change that touches a target.
+- A mixin copy of a lower-crate replaceable function takes its file's imports: the target's module must
+  import only public items (why `coordinate_map_for` moved to `worldgen::coordinate_map`).
+- Play: the game refuses resources not registered by the launcher, so start it with
+  `horizon-launcher play --instance ringworld-dev --world NAME --creative --arg --seed --arg 12345 --arg --control`,
+  then drive it with `E:\horizon	argetast\horizon-ctl.exe` (status, command, blocks, screenshot…).
+
+### State on 2026-11-24
+
+| What | Where |
+|---|---|
+| Dev engine | `E:\horizon`, branch `ringworld/dev` = `003f4ed6c2` (merge of the three PR branches + the hook move) |
+| Installed | `developer-347aa10a86567e554038d3a59c060c2c99aceaf42956f67947bdf7efa48a840b`, mod build `native-003f4ed-64e9deca1d18` in `ringworld-dev` |
+| Prebuilt game | `E:\horizon-prebuilt-003f` (older, unused: `E:\horizon-prebuilt`, `-199`, `-gnu`; safe to delete) |
+| Test world | `LoopTest` (seed 12345) in the `ringworld-dev` instance; screenshots `E:\pr-ready-logs\loop\` |
+
 ## Upstream changes (horizon-rust/horizon)
 
 Status and texts: `docs/upstream/README.md`. Rules from Horizon's CONTRIBUTING/AGENTS:
