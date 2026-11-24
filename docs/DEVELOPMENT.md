@@ -7,7 +7,7 @@ session's context is lost.
 
 | What | Where |
 |---|---|
-| This mod | `D:\Code\GitAndGithub\Horizon-Ringworld` (git, AGPL-3.0 + MPL-2.0 ported files, see `NOTICE`) |
+| This mod | `D:\Code\GitAndGithub\Horizon-Ringworld` (git, AGPL-3.0 + MPL-2.0 ported files, see `NOTICE`); remote `origin` = Joey-Einerhand/horizon-ringworld-mod-claude (private), branch `main` |
 | Horizon checkout (reference, upstream drafts) | `D:\Code\GitAndGithub\horizon` (origin = horizon-rust/horizon, fork = Joey-Einerhand/horizon over HTTPS) |
 | Horizon in WSL (PR checks) | Ubuntu 22.04, `~/horizon` (remotes origin + fork), Python 3.12 at `~/bin/python3` (uv), Rust in `~/.cargo` |
 | Launcher | `$env:LOCALAPPDATA\Programs\Horizon Launcher\horizon-launcher.exe` (not on PATH) |
