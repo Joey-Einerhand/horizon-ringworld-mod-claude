@@ -193,7 +193,24 @@ topology, generation, rendering, UI, commands, networking and persistence.
 - [x] **Rims never flash (2026-11-25):** engine chunk shaper hook (`ringworld/chunk-shaper`) + mod
       `ring-chunk-shaper` mixin: chunks are void and walled as the generator finishes them (the
       after-load pass changed 0 blocks in 1682 new chunks).
-- [ ] Seam follow-ups: worldgen features/structures across the seam (plan part 4); players a lap apart in
+- [x] **New worlds load (2026-11-25):** seam chunks decorate and light (stored neighbours stand at their
+      copy while decorating, the decoration order and proto sweep look across the seam: no churn, no
+      stall); a world saved below x 0 loads; chunks are shaped as their terrain is made.
+- [x] **New-world walls (2026-11-25):** the chunk shaper reads the ring per chunk (a new world's generator is
+      built before its settings and seed: walls were shaped with seed 0 and redone by the after-load pass,
+      12.5 M blocks; now 0); far terrain is always wrapped (wall blocks looked up lazily); far cells that
+      reach a rim are drawn as wall (`far_cell_z`).
+- [ ] **NEXT: light panels at the loaded-chunk / far-terrain boundary.** Repro: new world, fly up at once,
+      look along the band, move fast (render distance 12, `lodDistance` 512). Pale stone slabs with a dirt
+      and grass top flash on the walls where loaded chunks end and far terrain begins, then go. Checked:
+      real chunks are walls (after-load pass changes 0 blocks), every far rim column the sampler returns is
+      wall, every observed (loaded-chunk summary) rim column is wall; none right after a jump, they appear
+      as chunks stream in. Suspect the engine's far-terrain cutout/edge faces (`lod/mesh.rs` `EdgeColumn`,
+      `lod.rs` tile selection and cutout). Next step: an engine diagnostic (tint far tiles by source, or log
+      edge columns drawn at rim Z), ~20 min per engine rebuild.
+- [ ] Worlds made before 2026-11-25 can show far terrain unshaped where half-generated chunks were saved
+      before shaping: reshaping saved protos on load would fix them.
+- [ ] Seam follow-ups: structure pieces across the seam; players a lap apart in
       multiplayer see each other (chart per pair); portals, maps, compasses, raids (part 8); skip decoding
       unmoved chunk packets in the chart (perf); upstream proposal for U2.
 - [ ] Canonical server storage X∈[0,C); fold entities that leave the range at end of each Overworld tick;

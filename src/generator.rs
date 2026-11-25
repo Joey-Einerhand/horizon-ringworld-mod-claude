@@ -311,6 +311,32 @@ pub enum Far {
     Trim { top: i32 },
 }
 
+/// The Z a far-terrain cell covering `z0..z0 + width` is shaped by: a Z on a rim when the cell reaches
+/// one, its centre otherwise. A coarse cell judged by its centre alone drew terrain (or void) in place
+/// of a wall wherever the centre missed the rim, and tiles of other sizes drew the wall there: the
+/// wall flickered between the two as tiles changed level.
+pub fn far_cell_z(z0: i32, width: i32) -> i32 {
+    let centre = z0 + width / 2;
+    let ring = FAR_RING.read().unwrap();
+    let Some(ring) = ring.as_ref() else {
+        return centre;
+    };
+    cell_z(&ring.shape, z0, width)
+}
+
+/// [`far_cell_z`] on `s`.
+fn cell_z(s: &Shape, z0: i32, width: i32) -> i32 {
+    let centre = z0 + width / 2;
+    let z1 = z0 + width.max(1) - 1;
+    for (lo, hi) in [(s.min_z, s.min_z + s.thickness - 1), (s.max_z - s.thickness + 1, s.max_z)] {
+        let (a, b) = (z0.max(lo), z1.min(hi));
+        if a <= b {
+            return centre.clamp(a, b);
+        }
+    }
+    centre
+}
+
 pub fn far_column(x: i32, z: i32) -> Far {
     let ring = FAR_RING.read().unwrap();
     let Some(ring) = ring.as_ref() else {
@@ -577,7 +603,22 @@ mod tests {
     }
 
     #[test]
-    fn regions_match_the_rim_pass() {
+    fn a_far_cell_reaching_a_rim_is_shaped_as_wall() {
+        let s = Shape::of(&settings());
+        let rim = |z| s.region(z) == Region::Rim;
+        // A cell whose centre is in the interior but whose edge reaches the rim: a rim Z.
+        let z0 = s.max_z - s.thickness - 20;
+        assert!(!rim(z0 + 16) && rim(cell_z(&s, z0, 32)));
+        // A cell whose centre is outside the band (void) but reaches the rim: a rim Z.
+        assert!(rim(cell_z(&s, s.min_z - 24, 32)));
+        // A cell all inside the band, away from the rims: its centre.
+        assert_eq!(cell_z(&s, 0, 16), 8);
+        // A cell all on the rim: its own centre.
+        assert_eq!(cell_z(&s, s.min_z, 8), s.min_z + 4);
+    }
+
+    #[test]
+        fn regions_match_the_rim_pass() {
         let s = settings();
         let shape = Shape::of(&s);
         let g = RingGeometry::new(256, 16_384).unwrap();

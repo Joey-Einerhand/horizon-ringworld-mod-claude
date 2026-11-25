@@ -102,10 +102,31 @@ ative\source\<sha>`
 
 | What | Where |
 |---|---|
-| Dev engine | `E:\horizon`, branch `ringworld/dev` = `2eb2e46fbd` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper`; PR status in `docs/upstream/SUBMIT.md`) |
-| Installed | `developer-b6eed240b3082e4802b650429a40ae4e1518552de5e8f90dc1eeebd421ea32e6` in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
-| Prebuilt game | `E:\horizon-prebuilt-2eb2` (built with a patched copy of `prebuilt_game.py` in the session scratchpad: `ROOT` pinned to `E:/horizon`, the two workarounds above, so the checkout stays clean) |
-| Test world | `LoopTest` (seed 12345) in the `ringworld-dev` instance; screenshots `E:\pr-ready-logs\loop\` |
+| Dev engine | `E:\horizon`, branch `ringworld/dev` = `75ed4d12e6` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper`; PR status in `docs/upstream/SUBMIT.md`). Pushed to the fork up to dev `2eb2e46fbd`; later commits (periodic-levels `c9f9907eb8`, chunk-shaper `c85601e017`, dev `75ed4d12e6`) are local only |
+| Installed | `developer-96462e1d5e6b3e652232866510cbd072d7d5330539c441ca218922c4972a68c3` in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
+| Prebuilt game | `E:\horizon-builds\prebuilt-75ed` (see \"Faster prebuilt builds\" below) |
+| Open issue | light panels at the loaded-chunk / far-terrain boundary: TODO.md §3.4 "NEXT" (repro and what was ruled out) |
+| Test worlds | `LoopTest` (seed 12345, explored before the seam work) and `SeamTest2` (seed 4242) and `WallTest4` (seed 9090, ready in 11 s; seam and rims checked) and `FlashTest*` (seed 31337, the panel repro) in `ringworld-dev`; screenshots `E:\pr-ready-logs\loop\` |
+
+### Faster prebuilt builds (2026-11-25)
+
+`E:\horizon-builds` is in Malwarebytes' allow list (as are `E:\horizon`, `~\.cargo`, `~\.rustup` and
+`C:\msys64\mingw64\bin`; the launcher's folder deliberately isn't). Build the prebuilt game there, from a
+copy of `tools/prebuilt_game.py` with `ROOT` pinned to `Path("E:/horizon")`, the two workarounds above, and
+`-Zthreads=8` added to its `rustflags`:
+
+```bash
+export PATH="/c/msys64/mingw64/bin:$PATH" RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu \
+  CARGO_BUILD_JOBS=12 CARGO_TARGET_DIR=E:/horizon-builds/prebuilt-root RUSTC_BOOTSTRAP=1 \
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+python -I <copy>/prebuilt_game.py build E:/horizon-builds/prebuilt-<commit>
+```
+
+The release profile's `codegen-units = 1` kept LLVM on one core for the big crates; 16 units cost the
+dev build a few percent of speed in game. Times: full rebuild 16 min 10 s, incremental 14 min 16 s
+(was 20–24 min), nearly all of it `horizon-client`. Game binaries 4–6 min, mod build ~40 s. Moving the
+target folder made cargo reuse build scripts with the old path baked in: delete the workspace crates'
+folders under `release/build` after any move.
 
 ## Upstream changes (horizon-rust/horizon)
 

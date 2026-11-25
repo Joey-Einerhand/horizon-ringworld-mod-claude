@@ -8,28 +8,27 @@ use horizon_client::{
     streaming::{LodDetail, LodSampler, LodSource},
 };
 use horizon_world::registry::{BlockRegistry, BlockStateId};
-use mod_ringworld::generator::{Far, far_column, far_wall_blocks, far_wall_runs};
-use std::sync::Arc;
+use mod_ringworld::generator::{Far, far_cell_z, far_column, far_wall_blocks, far_wall_runs};
+use std::sync::{Arc, OnceLock};
 
-type Blocks = Arc<Vec<(&'static str, BlockStateId)>>;
+/// The wall's blocks with their states, found once the ring is known (empty: not a ring, or no wall
+/// block the game knows).
+type Blocks = Arc<OnceLock<Vec<(&'static str, BlockStateId)>>>;
 
+/// Always wrapped: a new world's window asks for its far terrain before the world knows it is a ring,
+/// and a source left unwrapped then drew the generator's raw rims (stone pillars with grass on top)
+/// for the whole session. The blocks are looked up on first use instead.
 pub fn wrap(source: Arc<dyn LodSource>, registry: &'static BlockRegistry) -> Arc<dyn LodSource> {
-    let blocks: Vec<_> = far_wall_blocks()
-        .into_iter()
-        .filter_map(|name| registry.default_state(name).map(|state| (name, state)))
-        .collect();
-    if blocks.is_empty() {
-        // Not a ring (or no wall block the game knows): the generator's far terrain as it is.
-        return source;
-    }
     Arc::new(RingSource {
         inner: source,
-        blocks: Arc::new(blocks),
+        registry,
+        blocks: Arc::default(),
     })
 }
 
 struct RingSource {
     inner: Arc<dyn LodSource>,
+    registry: &'static BlockRegistry,
     blocks: Blocks,
 }
 
@@ -37,6 +36,7 @@ impl LodSource for RingSource {
     fn sampler(self: Arc<Self>) -> Box<dyn LodSampler> {
         Box::new(RingSampler {
             inner: self.inner.clone().sampler(),
+            registry: self.registry,
             blocks: self.blocks.clone(),
         })
     }
@@ -47,20 +47,41 @@ impl LodSource for RingSource {
 
 struct RingSampler {
     inner: Box<dyn LodSampler>,
+    registry: &'static BlockRegistry,
     blocks: Blocks,
 }
 
 impl RingSampler {
+    /// The wall blocks, once the ring is known (`None` before, or for a world that isn't one).
+    fn blocks(&self) -> Option<&[(&'static str, BlockStateId)]> {
+        if let Some(blocks) = self.blocks.get() {
+            return (!blocks.is_empty()).then_some(blocks.as_slice());
+        }
+        let found: Vec<_> = far_wall_blocks()
+            .into_iter()
+            .filter_map(|name| self.registry.default_state(name).map(|state| (name, state)))
+            .collect();
+        if found.is_empty() {
+            // Not known yet: asked again next time.
+            return None;
+        }
+        Some(self.blocks.get_or_init(|| found).as_slice())
+    }
+
     fn state(&self, block: &str) -> BlockStateId {
-        self.blocks
+        let blocks = self.blocks().unwrap_or_default();
+        blocks
             .iter()
             .find(|(name, _)| *name == block)
-            .unwrap_or(&self.blocks[0])
-            .1
+            .or(blocks.first())
+            .map_or(BlockStateId(0), |b| b.1)
     }
 
     /// Column (`x`, `z`) (a cell's centre) as the ring has it.
     fn fix(&self, x: i32, z: i32, column: Column) -> Column {
+        if self.blocks().is_none() {
+            return column;
+        }
         match far_column(x, z) {
             Far::Keep => column,
             Far::Void => Column::default(),
@@ -108,6 +129,7 @@ impl LodSampler for RingSampler {
         let inner = self.inner.fork()?;
         Some(Box::new(RingSampler {
             inner,
+            registry: self.registry,
             blocks: self.blocks.clone(),
         }))
     }
@@ -138,7 +160,7 @@ impl LodSampler for RingSampler {
     }
     fn reduced_column(&mut self, x: i32, z: i32, width: i32) -> Column {
         let column = self.inner.reduced_column(x, z, width);
-        self.fix(x + width / 2, z + width / 2, column)
+        self.fix(x + width / 2, far_cell_z(z, width), column)
     }
     fn grid(&mut self, x: i32, z: i32, stride: i32, side: usize) -> Vec<Column> {
         let columns = self.inner.grid(x, z, stride, side);
@@ -147,7 +169,7 @@ impl LodSampler for RingSampler {
             .enumerate()
             .map(|(index, column)| {
                 let cx = x + (index % side) as i32 * stride + stride / 2;
-                let cz = z + (index / side) as i32 * stride + stride / 2;
+                let cz = far_cell_z(z + (index / side) as i32 * stride, stride);
                 self.fix(cx, cz, column)
             })
             .collect()

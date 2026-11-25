@@ -3,7 +3,7 @@
 Everything the mod needs from the engine, as pull requests to open or update once
 horizon-rust/horizon is reachable again (it went 404 on 2026-11-24 under a spam rate limit).
 Each branch is in `E:\horizon` and on the fork (`Joey-Einerhand/horizon`, pushed 2026-11-25), and all
-of them are merged into `ringworld/dev` (`2eb2e46fbd`), which is what the mod builds against.
+of them are merged into `ringworld/dev` (`75ed4d12e6`), which is what the mod builds against.
 
 Every branch is based on `origin/main` at `3e49ea536b` (world-warp is based on `2e7d2c6bb6`), the
 last main we could fetch. Before posting anything:
@@ -23,8 +23,8 @@ last main we could fetch. Before posting anything:
 | 1 | #20415 structure markers | `ringworld/structure-markers` (`122750197d`) | 12 files, +317 −8 | #20410 | open; nothing to change |
 | 2 | #20416 coordinate map | `ringworld/coordinate-map` (`76e6c5ac6d`, fork has `1904289c32`) | 16 files, +569 −40 | #20411 | open; push the hook move |
 | 3 | #20417 world warp | `ringworld/world-warp` (`0decf9bb12`) | 38 files, +750 −66 | #20412 | open; merge main, answer review |
-| 4 | **new** periodic levels | `ringworld/periodic-levels` (`dcc021b125`) | 23 files, +970 −78 | #20413 (proposal) | to open |
-| 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`dd0ee18381`) | 12 files, +155 −1 | none yet | issue + PR to open |
+| 4 | **new** periodic levels | `ringworld/periodic-levels` (`c9f9907eb8`) | 29 files, +1101 −106 | #20413 (proposal) | to open |
+| 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`c85601e017`) | 12 files, +166 −5 | none yet | issue + PR to open |
 
 Merge order that avoids conflicts: 1, 2, 5, then 3 and 4 in any order. 1, 2 and 5 each add the same two
 `horizon-world` dependencies (`horizon-mod-api-macros`, `horizon-engine-slots`), and git merges the
@@ -96,7 +96,7 @@ modules. Then:
 below on #20413 first and open the PR once a maintainer agrees (or open it as a draft that points
 there, if they ask for code first).
 
-> 🤖 Agent: I have an implementation of this proposal on the fork (`ringworld/periodic-levels`, 23 files, +970 −78), tried in game on a ring world: walking across the seam both ways without a teleport, a block and water placed across it, an item picked up and a mob following. It keeps the proposal's model with one simplification: entities aren't folded. Storage is canonical, every entity keeps the X it walked to, and one more than half a period from every player moves to the nearest copy; each connection sends its player positions at the nearest copy. Shall I open it as a PR against this issue?
+> 🤖 Agent: I have an implementation of this proposal on the fork (`ringworld/periodic-levels`, 29 files, +1101 −106), tried in game on a ring world: walking across the seam both ways without a teleport, a block and water placed across it, an item picked up and a mob following. It keeps the proposal's model with one simplification: entities aren't folded. Storage is canonical, every entity keeps the X it walked to, and one more than half a period from every player moves to the nearest copy; each connection sends its player positions at the nearest copy. Shall I open it as a PR against this issue?
 
 **Title:** `extra(mods,world): a level can repeat along X, stored once, each player sent the copy nearest them`
 
@@ -131,11 +131,16 @@ Spec: #20413.
   (`Login`/`Respawn` for the level, `PlayerPosition` for where the player stands, plus a per-tick
   `set_viewer`), so it can't fall a packet behind. The hub maps a world chunk key to each player's
   copy before routing block changes (`Hub::in_chart`). Inbound packets need no rewrite.
+- **Worldgen across the seam.** Streaming's decoration and light neighbourhoods, its proto sweep and
+  the decoration order (`DecorationOrder::blocked_stored`) name stored columns,
+  and while a seam chunk decorates, its neighbour across the seam stands at its copy's position
+  (`ProtoChunk::shift_x_chunks`, with its ticks, biomes, block entity data and entities) and goes
+  back afterwards with what the features placed in it.
 
 Without a period nothing changes: the chart looks at no packet unless some level of the server
 repeats, and every canonicalisation is a branch on 0.
 
-Not covered: features and structures generated across the seam (a tree at the seam is cut);
+Not covered: structure pieces across the seam (a piece's box is in one copy);
 players a lap apart in their copies don't see each other; portals, maps, compasses and raids.
 
 ## Kind
@@ -164,6 +169,9 @@ In game on a ring world (period 16384) with the mod that answers the hook:
 - `setblock 16408 110 2 gold_block` reads back at x 24; water set at 16383 flows to 16384 and shows at
   −1/0 from the stored side;
 - a world saved with the player at x −15.7 (a copy below 0) loads with the player there;
+- a new ring world is ready in 11 s and idles at one core once far terrain has filled in, and its seam
+  chunks are decorated like any other (88 and 58 ore blocks
+  in the two chunks meeting at x 0 against 55 and 68 further on);
 - a diamond item summoned at 16400 is picked up; a pig summoned at 16398 follows into the stored copy
   after the player goes back a lap.
 
@@ -233,3 +241,7 @@ used to reshape each one after it had been sent.
 
 🤖 Agent: Claude Opus 5.5 via Claude Code: implemented the chunk shaper hook and its test.
 ```
+
+**Before opening #4:** `ringworld/periodic-levels` holds a temporary diagnostic commit
+("DIAG: log why decoration doesn't start") that the next commit removes. The PR isn't open yet, so
+squash or drop it then (`git rebase -i` is fine before anyone else has the branch).
