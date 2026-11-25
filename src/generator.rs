@@ -422,6 +422,12 @@ impl RingNoise {
 
 /// The noise map of the ring the world being opened is; `None`: not a ring. Read when the
 /// Overworld's generator is built, after `ring_final_density` set the ring.
+/// The rims and void of the ring the world last opened (the `ring-chunk-shaper` mixin's plan),
+/// when it is a ring.
+pub fn ring_rims() -> Option<RimSpec> {
+    FAR_RING.read().unwrap().as_ref().map(|ring| ring.spec)
+}
+
 pub fn ring_noise() -> Option<RingNoise> {
     let ring = FAR_RING.read().unwrap();
     ring.as_ref()

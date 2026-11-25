@@ -190,6 +190,9 @@ topology, generation, rendering, UI, commands, networking and persistence.
       (stored-copy chunks, tickets, streaming, block entities, ticks; entities kept in the players' copy;
       per-player chart of outbound packets), mod `ring-period` mixin, `fold_players` gone. Walking, items,
       mobs and water cross the seam. Status table and checks: [`docs/design/seamless-seam.md`](docs/design/seamless-seam.md).
+- [x] **Rims never flash (2026-11-25):** engine chunk shaper hook (`ringworld/chunk-shaper`) + mod
+      `ring-chunk-shaper` mixin: chunks are void and walled as the generator finishes them (the
+      after-load pass changed 0 blocks in 1682 new chunks).
 - [ ] Seam follow-ups: worldgen features/structures across the seam (plan part 4); players a lap apart in
       multiplayer see each other (chart per pair); portals, maps, compasses, raids (part 8); skip decoding
       unmoved chunk packets in the chart (perf); upstream proposal for U2.

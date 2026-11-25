@@ -1,5 +1,8 @@
 # Upstream drafts for Horizon
 
+**Current state and what to post: [SUBMIT.md](SUBMIT.md)** (five PRs, 2026-11-25). The text below is the
+2026-11-23 history of U1–U4.
+
 Issues (opened 2026-11-23, claimed by Joey-Einerhand):
 [U4 #20410](https://github.com/horizon-rust/horizon/issues/20410) ·
 [U1 #20411](https://github.com/horizon-rust/horizon/issues/20411) ·

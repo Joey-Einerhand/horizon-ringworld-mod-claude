@@ -102,9 +102,9 @@ ative\source\<sha>`
 
 | What | Where |
 |---|---|
-| Dev engine | `E:\horizon`, branch `ringworld/dev` = `73fd6e533d` (the three PR branches + the hook move + `ringworld/periodic-levels`, dev and periodic-levels backed up on the fork) |
-| Installed | `developer-9658298dc77c95f8a39770da1bcb9c74085fe6a1b784e4a6a828e42405ae6682` in `ringworld-dev` |
-| Prebuilt game | `E:\horizon-prebuilt-73fd` (built with a patched copy of `prebuilt_game.py` in the session scratchpad: `ROOT` pinned to `E:/horizon`, the two workarounds above, so the checkout stays clean) |
+| Dev engine | `E:\horizon`, branch `ringworld/dev` = `2eb2e46fbd` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper`; PR status in `docs/upstream/SUBMIT.md`) |
+| Installed | `developer-b6eed240b3082e4802b650429a40ae4e1518552de5e8f90dc1eeebd421ea32e6` in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
+| Prebuilt game | `E:\horizon-prebuilt-2eb2` (built with a patched copy of `prebuilt_game.py` in the session scratchpad: `ROOT` pinned to `E:/horizon`, the two workarounds above, so the checkout stays clean) |
 | Test world | `LoopTest` (seed 12345) in the `ringworld-dev` instance; screenshots `E:\pr-ready-logs\loop\` |
 
 ## Upstream changes (horizon-rust/horizon)

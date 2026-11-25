@@ -11,7 +11,7 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "73fd6e533da275cf1a193414b2e88fc192d51ff7"
+horizon = "2eb2e46fbd7d699f5222ee9033edae08e87db18b"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # The ring's shape in the world generator: a ring world's Overworld final_density, bounded by the
@@ -86,6 +86,21 @@ target = "horizon_client::game::periodic::level_period_x"
 kind = "OVERWRITE"
 fingerprint = "e47e5f9260803c58295081486c370286a2999c6362fb7bc0b8317bbe3c20a6db"
 helper = "src/mixins/period.rs"
+bindings = [
+    { name = "dimension", ty = "&str", value = "dimension" },
+    { name = "seed", ty = "i64", value = "seed" },
+]
+
+# The ring's shape in every new chunk before anyone sees it: the generator lays the void outside the
+# band and the rim walls over each chunk as it finishes it (src/ring/rim.rs, `RimSpec::plan_chunk`),
+# so a chunk never shows normal terrain first. The tick pass stays for chunks saved before, spring
+# water at the inner faces and the exterior re-clears.
+[[native.mixin]]
+id = "ring-chunk-shaper"
+target = "horizon_world::worldgen::chunk_shaper::chunk_shaper_for"
+kind = "OVERWRITE"
+fingerprint = "4861ee2a3b63055d303a8fafe1051a2f2ca041aa9d5e43c5c367c304d38967a1"
+helper = "src/mixins/chunk_shaper.rs"
 bindings = [
     { name = "dimension", ty = "&str", value = "dimension" },
     { name = "seed", ty = "i64", value = "seed" },

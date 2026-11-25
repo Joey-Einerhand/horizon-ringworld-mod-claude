@@ -1,0 +1,236 @@
+# Ready to submit to horizon-rust/horizon
+
+Everything the mod needs from the engine, as pull requests to open or update once
+horizon-rust/horizon is reachable again (it went 404 on 2026-11-24 under a spam rate limit).
+Each branch is in `E:\horizon`; all but `ringworld/chunk-shaper` are on the fork
+(`Joey-Einerhand/horizon`; periodic-levels and dev there predate the 2026-11-25 fixes), and all
+of them are merged into `ringworld/dev` (`2eb2e46fbd`), which is what the mod builds against.
+
+Every branch is based on `origin/main` at `3e49ea536b` (world-warp is based on `2e7d2c6bb6`), the
+last main we could fetch. Before posting anything:
+
+1. `git fetch origin`, then on each branch run `git merge origin/main` (never rebase: maintainers may
+   have pushed to the open PRs). Resolve, build, and rerun the touched crates' tests.
+2. In WSL, run `mold -run python3 tools/pr_ready.py --base origin/main` with `CARGO_BUILD_JOBS=6`
+   (see DEVELOPMENT.md "Upstream changes") and paste its block into Self-check.
+3. Follow the posting rules: comments start with `🤖 Agent:`; a PR body ends with one
+   `🤖 Agent: <model> via <tool>: <what>` line; no `Co-Authored-By` line in the commits; tick "Allow
+   edits by maintainers"; don't mention the mod in other people's threads.
+4. Push with
+   `git -c credential.helper= -c "credential.helper=!'/c/Program Files/GitHub CLI/gh.exe' auth git-credential" push fork <branch>`.
+
+| # | PR | Branch (head) | Size vs base | Issue | State |
+|---|---|---|---|---|---|
+| 1 | #20415 structure markers | `ringworld/structure-markers` (`122750197d`) | 12 files, +317 −8 | #20410 | open; nothing to change |
+| 2 | #20416 coordinate map | `ringworld/coordinate-map` (`76e6c5ac6d`, fork has `1904289c32`) | 16 files, +569 −40 | #20411 | open; push the hook move |
+| 3 | #20417 world warp | `ringworld/world-warp` (`0decf9bb12`) | 38 files, +750 −66 | #20412 | open; merge main, answer review |
+| 4 | **new** periodic levels | `ringworld/periodic-levels` (`dcc021b125`) | 23 files, +970 −78 | #20413 (proposal) | to open |
+| 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`dd0ee18381`) | 12 files, +155 −1 | none yet | issue + PR to open |
+
+Merge order that avoids conflicts: 1, 2, 5, then 3 and 4 in any order. 1, 2 and 5 each add the same two
+`horizon-world` dependencies (`horizon-mod-api-macros`, `horizon-engine-slots`), and git merges the
+identical lines cleanly. Both 2 and 5 edit `OverworldGenerator::for_world_with_settings`; the
+resolved form is in `ringworld/dev` (commit `17c083ca09`):
+
+```rust
+let coordinate_map = super::coordinate_map::coordinate_map_for(dimension, seed);
+let mut generator = Self::from_stem(data, seed, &stem, with_structures, regions, None, coordinate_map)?;
+generator.chunk_shaper = super::chunk_shaper::chunk_shaper_for(dimension, seed);
+Ok(generator)
+```
+
+---
+
+## 1. #20415: structure markers
+
+Nothing changes. `stronghold.rs` imports only public items, so a mod's mixin copy works as it is.
+Merge main and rerun pr_ready only if main moved under it.
+
+## 2. #20416: coordinate map
+
+Push local commit `76e6c5ac6d`, which moves the hook to `worldgen::coordinate_map::coordinate_map_for`
+in a module of its own. A mod's mixin copy takes its file's imports, and `generator.rs` imports private
+modules. Then:
+
+- update every place in the PR body that names `generator::coordinate_map_for`;
+- rerun pr_ready and replace the Self-check block;
+- post this comment:
+
+> 🤖 Agent: Moved `coordinate_map_for` into its own module, `worldgen::coordinate_map` (76e6c5ac6d). A native mod's `[[native.mixin]]` copy of a replaceable function brings the imports of the file it lives in, and `generator.rs` imports private modules the copy can't reach; the new module imports only `std::sync::Arc`. Behaviour is unchanged.
+
+## 3. #20417: world warp
+
+1. Run `git merge origin/main`. Main added `pack: bool` to `WorldPost::jitter`. Resolve the call as
+   `(window, on, pack, view_proj, camera, warp)`, pass `None` for the warp at main's new callers, and
+   give the pack-only jitter path `motion: Zeroable::zeroed()` (as `ringworld/dev` `e99850fd37` does).
+   Then rerun clippy and the render tests and push.
+2. Post the eight review replies (`gh api repos/horizon-rust/horizon/pulls/20417/comments/<id>/replies -f body=...`),
+   then resolve each thread:
+
+| Comment id | Where | Reply |
+|---|---|---|
+| 4682199650 | entity.wgsl:139 (sky bends) | 🤖 Agent: Right. The sun, moon and End sky now draw through a new `vs_sky` entry that leaves the warp out, so they keep their flat positions. Clouds and lightning still bend: they sit in the world and must follow the curve (0decf9bb12). |
+| 4682199666 | gfx.rs:8389 (TAA) | 🤖 Agent: Made warp-aware in 27c45f7832: the TAA uniform carries a `WarpedMotion` (this frame's inverse projection, the previous projection, the camera offset and both warps). The resolve unbends the depth point, moves it to the previous camera, and bends and projects it as that frame did. Unwarped frames keep the flat matrix. `warped_motion_finds_where_a_block_was_drawn_last_frame` checks every mix of warped and flat frames. |
+| 4682199687 | gfx.rs:8488 (face buckets) | 🤖 Agent: Right: under a warp the solid-face eye is `None`, so every side is kept; flat frames cull as before (27c45f7832). |
+| 4682199706 | gfx.rs:8572 (mesh shaders) | 🤖 Agent: Right: `mesh_frame` now also requires `frame.world_warp.is_none()` (27c45f7832). |
+| 4682199719 | frame_gen.rs:376 (camera motion) | 🤖 Agent: Made warp-aware in 27c45f7832: `camera_motion` takes the frame's warp and hands the interpolation a `WarpedMotion`. `camera_motion_vector` reprojects through it when either frame is bent, and keeps the flat matrix otherwise. |
+| 4682199741 | motion.wgsl:54 (object motion) | 🤖 Agent: Right: the previous position now moves to the previous camera first, then bends with the previous frame's warp and projects with that frame's own view-projection. Your example lands back on (84.1471, 45.9698, −5). Zero warp keeps the old path (27c45f7832). |
+| 4682199753 | terrain.wgsl:62 (precision) | 🤖 Agent: Fixed in every copy (terrain, entity, border, primitives, motion, TAA and interpolation) and in `WorldWarp::point`: the height is now `2·e·sin²(a/2) + y·cos a`. `a_huge_radius_keeps_heights_a_block_apart` covers radius 134217728 (27c45f7832). |
+| 4682199769 | terrain.wgsl:1117 (view_shrink) | 🤖 Agent: Right: outlines, debug lines and primitive lines now bend first and then shrink the bent point toward the eye (27c45f7832). |
+
+3. Post this PR comment (on the findings outside the diff):
+
+> 🤖 Agent: On the two findings outside the diff: `Game` asks `frame_world_warp` once, before its culls, and hands it to the renderer (`set_world_warp`), so `view_frustum` and the TAA billboard frustum bend with this frame's warp; mod world views stay flat. The hand and crosshair uniforms set no warp (27c45f7832).
+
+4. Edit the description:
+   - Replace "Not covered: sky, sun and stars (left to the mod) and GPU-driven culling under a warp."
+     with "Not covered: the sky box, sun, moon and stars stay flat (left to the mod; clouds and
+     lightning bend), and GPU-driven culling and mesh-shader terrain are off under a warp. TAA and
+     frame generation reproject through the bend."
+   - In Self-check, note which commits clippy and the tests were rerun on.
+   - The r1000 cloud screenshots (`E:\pr-ready-logs\shots-clouds`) can go in Proof; you upload them.
+   - Then consider asking `@coderabbitai review` again.
+
+## 4. New: periodic levels
+
+**Before opening:** #20413 is a `proposal(...)` issue, and a proposal isn't claimed. Post the comment
+below on #20413 first and open the PR once a maintainer agrees (or open it as a draft that points
+there, if they ask for code first).
+
+> 🤖 Agent: I have an implementation of this proposal on the fork (`ringworld/periodic-levels`, 23 files, +970 −78), tried in game on a ring world: walking across the seam both ways without a teleport, a block and water placed across it, an item picked up and a mob following. It keeps the proposal's model with one simplification: entities aren't folded. Storage is canonical, every entity keeps the X it walked to, and one more than half a period from every player moves to the nearest copy; each connection sends its player positions at the nearest copy. Shall I open it as a PR against this issue?
+
+**Title:** `extra(mods,world): a level can repeat along X, stored once, each player sent the copy nearest them`
+
+**Body:**
+
+```markdown
+## What and why
+
+A level can now repeat along X: `game::periodic::level_period_x(dimension, seed)` answers `None` in
+vanilla, and a native mod answers its period through a `[[native.mixin]]`. A ring world uses it so
+that walking off one end of the level is walking onto the other, with no teleport.
+
+Spec: #20413.
+
+- **Storage is canonical.** On a periodic level, `ChunkMap` keeps every column at `0 <= x < period`.
+  A key at any other copy names the stored column: `get`, `get_mut`, `mutate_chunk`, `insert`,
+  `remove`, the attachments, `surrounded` and the fresh set all canonicalise, and the neighbour counts
+  meet across the seam. The same holds for `World` writes (`set`, `set_stored` and the block-entity
+  setters), `BlockEntities` (every position API), and `Ticks` (schedule, query and block events). Code
+  that walks `x ± 1` (fluids, redstone, light, collision, pathing) crosses the seam unknowingly.
+- **Streaming and tickets.** Streaming moves its areas to stored columns at each plan and tests
+  ranges at the nearest copy (`Ranges.period`, `images`). `ChunkTickets` canonicalises its sources and
+  adds a ticket's copy a period over near the seam, so the levels across the seam come out as on an
+  endless level. Random-tick lists hold stored columns only.
+- **Entities keep their X.** Players are never moved. Each tick, `rebase_periodic_entities` moves a
+  non-player entity more than half a period from every player to the copy nearest the nearest one
+  (too far to be seen going). Near a player everything shares one frame, so reach, pickup, targeting
+  and pathing need nothing new. Entity saves bucket by stored chunk.
+- **Each player sees one flat level.** `horizon_protocol::chart::Chart` rewrites about 23 positional
+  clientbound packets on each connection to the copy nearest its player. It is hooked in
+  `ConnWriter::for_client`, so it covers single player too. It follows its own connection's packets
+  (`Login`/`Respawn` for the level, `PlayerPosition` for where the player stands, plus a per-tick
+  `set_viewer`), so it can't fall a packet behind. The hub maps a world chunk key to each player's
+  copy before routing block changes (`Hub::in_chart`). Inbound packets need no rewrite.
+
+Without a period nothing changes: the chart looks at no packet unless some level of the server
+repeats, and every canonicalisation is a branch on 0.
+
+Not covered: features and structures generated across the seam (a tree at the seam is cut);
+players a lap apart in their copies don't see each other; portals, maps, compasses and raids.
+
+## Kind
+
+- [x] extra: Horizon-only, off by default
+
+## Layer
+
+Engine (`horizon-client-render`, `horizon-world`, `horizon-protocol`, `horizon-client-lib` lan/ticket
+code) and the game crate (`game/world/periodic.rs`, the per-tick hooks). No new dependencies.
+
+## Vanilla reference
+
+Horizon-only. Vanilla's own paths (`ChunkMap`, `DistanceManager`, `ServerGamePacketListenerImpl`) are
+unchanged when no level repeats.
+
+## Self-check
+
+<!-- pr_ready block -->
+
+## Proof
+
+In game on a ring world (period 16384) with the mod that answers the hook:
+- sprinted east from x 16372 to 16403 and west from 8 to −15.7: continuous, on the ground, no
+  teleport, the stored copy's terrain;
+- `setblock 16408 110 2 gold_block` reads back at x 24; water set at 16383 flows to 16384 and shows at
+  −1/0 from the stored side;
+- a world saved with the player at x −15.7 (a copy below 0) loads with the player there;
+- a diamond item summoned at 16400 is picked up; a pig summoned at 16398 follows into the stored copy
+  after the player goes back a lap.
+
+Tests: `chunk_map::tests::a_periodic_map_names_one_column_by_every_copy`,
+`ticket_levels::tests::tickets_reach_across_the_seam`, `chart::tests` (4), `periodic::tests`.
+
+🤖 Agent: Claude Opus 5.5 via Claude Code: implemented the periodic levels, their tests and the in-game check.
+```
+
+**Proof screenshots:** `E:\pr-ready-logs\loop\seam-after.png` and `seam-west.png` (you upload them).
+
+## 5. New: chunk shaper
+
+**Issue first** (then claim it with `🤖 Agent: /claim`):
+
+> **Title:** `extra(mods,worldgen): a mod can shape each chunk before it is lit, saved or sent`
+>
+> A mod that reshapes generated terrain (a ring world's void outside its band and its rim walls) can today only edit a chunk after it loads, a tick later. By then the server has sent the chunk to nearby players, so it flashes as normal terrain first. A replaceable `chunk_shaper_for(dimension, seed)` the generator applies as it finishes each chunk would let the shape go on before anyone sees it.
+>
+> 🤖 Agent: Claude Opus 5.5 via Claude Code: drafted this issue.
+
+**Title:** `extra(mods,worldgen): a chunk shaper lays a mod's shape over each chunk the generator finishes`
+
+**Body:**
+
+```markdown
+## What and why
+
+`horizon_world::worldgen::chunk_shaper::chunk_shaper_for(dimension, seed)` is `#[replaceable]` and
+answers `None`. The level's generator asks it once, and the vanilla generator lays the shaper's runs
+(`horizon_core::chunk_shape::{ChunkShaper, ShapedRun}`: columns of one block's default state) over
+each chunk as it finishes it (`ProtoChunk::shape`), before the chunk is lit, saved or sent. Runs
+outside the chunk or its height are cut, unknown blocks are skipped, and the block-entity data of a
+replaced block goes.
+
+Today a mod can only edit a chunk after it loads, a tick later, by which time players have been sent
+it, so a reshaped chunk shows its generated terrain first. The hook lives in its own module, which
+imports only `std::sync::Arc`, so a mod's mixin copy takes no private imports.
+
+Fixes #<issue>.
+
+## Kind
+
+- [x] extra: Horizon-only, off by default
+
+## Layer
+
+Engine: `horizon-core` (the trait), `horizon-world` (hook, generator field, `ProtoChunk::shape`),
+`horizon-client-lib` (`vanillagen` applies it). `horizon-world` gains `horizon-mod-api-macros` and
+`horizon-engine-slots`, as #20415/#20416 also add.
+
+## Vanilla reference
+
+Horizon-only.
+
+## Self-check
+
+<!-- pr_ready block -->
+
+## Proof
+
+`worldgen::generator::mod_terrain::tests::a_chunk_shaper_lays_its_runs_over_the_chunk` (daily, real
+26.3 data): a run of air replaces stone, a gold run lands at its height, a run outside the chunk is
+left out. In game on a ring world with the mod's shaper: 1682 chunks generated in a session, and the
+mod's after-load pass (which reshapes any chunk not yet in shape) changed 0 blocks in them, where it
+used to reshape each one after it had been sent.
+
+🤖 Agent: Claude Opus 5.5 via Claude Code: implemented the chunk shaper hook and its test.
+```
