@@ -2,8 +2,7 @@
 
 Everything the mod needs from the engine, as pull requests to open or update once
 horizon-rust/horizon is reachable again (it went 404 on 2026-11-24 under a spam rate limit).
-Each branch is in `E:\horizon`; all but `ringworld/chunk-shaper` are on the fork
-(`Joey-Einerhand/horizon`; periodic-levels and dev there predate the 2026-11-25 fixes), and all
+Each branch is in `E:\horizon` and on the fork (`Joey-Einerhand/horizon`, pushed 2026-11-25), and all
 of them are merged into `ringworld/dev` (`2eb2e46fbd`), which is what the mod builds against.
 
 Every branch is based on `origin/main` at `3e49ea536b` (world-warp is based on `2e7d2c6bb6`), the
