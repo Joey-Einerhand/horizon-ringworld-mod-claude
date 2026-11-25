@@ -74,3 +74,39 @@ across, pour water across, check `horizon-ctl status` position continues past `C
 
 1 → 2 → 3 (server runs canonical; single player may already look seamless for blocks) → 5 → 6 → 7
 (chart per player; the real "walk through") → 4 → tests → mod mixin → in-game check → U2 PR.
+
+## Status (2026-11-25): implemented on `ringworld/periodic-levels` (E:\horizon, off `origin/main` 3e49ea536b)
+
+The model changed in one place while building it: **entities, players included, are not folded.**
+They keep whatever X they walked to; only storage is canonical. A pass each tick moves any
+non-player entity more than half a lap from every player to the copy nearest the nearest one
+(never visible), so near a player everything shares one coordinate frame and vanilla reach,
+pickup, targeting and pathing need nothing. Inbound packets need no rewrite.
+
+| Part | Where (engine) | State |
+|---|---|---|
+| Period source | `game/world/periodic.rs` `level_period_x(dimension, seed)` (mixin target `horizon_client::game::periodic::level_period_x`), set on open in `world_loading.rs` / `levels.rs::open_level` via `World::set_period_x` | done |
+| Chunk map | `chunk_map.rs`: `set_period_x`, `canonical`; get/get_mut/mutate/insert/remove/attachments/`near`/`surrounded`/fresh canonicalise | done + test |
+| Streaming | `streaming.rs`: areas moved to stored columns at each plan, `Ranges.period` + `images()` (x, x±P) for every range test and priority, candidates stored | done |
+| Tickets | `ticket_levels.rs`: `set_period_x`, sources canonicalised, copies a period over near the seam (`with_images`), lookups and random-tick lists stored | done + test |
+| World writes | `world.rs`: `set`/`set_stored` and block-entity keyed setters store at `stored_x`; `block_entities.rs`: every position API canonicalises (`stored`), `contains_key` shadows the map's | done |
+| Scheduled ticks / block events | `horizon-world/src/level/ticks.rs`: `set_period_x`, schedule/has/queue canonicalise (set each tick in `tick_blocks_with_scratch`) | done |
+| Entity saves | `persist.rs`, `persist/*`: entities bucket by stored chunk | done |
+| Entity copies | `periodic.rs` `rebase_periodic_entities` (called after `lan_update_streaming`) | done |
+| Per-player chart | `horizon-protocol/src/chart.rs`: per-connection rewrite of ~23 positional clientbound packets to the nearest copy; level from `Login`/`Respawn` + `set_level_period` table, viewer from `PlayerPosition` + `set_viewer` each tick; hooked in `ConnWriter::for_client` | done + tests |
+| Routing | `lan/hub.rs` `period_x`, `in_chart`; `hub/block_changes.rs` maps a world key to each player's copy | done |
+| Worldgen across the seam (trees/structures cut) | part 4 | not yet |
+| Multiplayer: players a lap apart in their copies | they don't see each other | not yet |
+| Portals, maps, compasses, raids | part 8 | not yet |
+
+Mod side: `ring-period` mixin (`src/mixins/period.rs`), `fold_players` and `folded_x` removed.
+
+### In game (2026-11-25, `LoopTest`, engine `73fd6e533d`, mod build on `developer-9658298d…`)
+
+- Sprinted east from x 16372 to 16403 and west from 8 to -15.7: continuous, on the ground, no
+  teleport, terrain the stored copy's (screenshots `E:\pr-ready-logs\loop\seam-*.png`).
+- `setblock 16408 110 2 gold_block` reads back at x 24; water set at 16383 flows to 16384 and shows
+  at -1/0 from the stored side.
+- A diamond item summoned at 16400 lands on the terrain and is picked up; a pig summoned at 16398
+  followed the player into the stored copy (x 19.8) after the player teleported back a lap.
+- No panic or error in the log.

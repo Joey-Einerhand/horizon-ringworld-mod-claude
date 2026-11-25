@@ -447,18 +447,6 @@ pub fn ring_circumference() -> Option<i32> {
     FAR_RING.read().unwrap().as_ref().map(|ring| ring.circumference)
 }
 
-/// Where an entity at `x` belongs on a ring of `circumference`: `None` while it is in `[0, C)`,
-/// else the same place one lap back or ahead.
-pub fn folded_x(x: f64, circumference: i32) -> Option<f64> {
-    let c = f64::from(circumference);
-    if (0.0..c).contains(&x) {
-        return None;
-    }
-    let folded = x.rem_euclid(c);
-    // rem_euclid can round a tiny negative up to exactly C.
-    Some(if folded >= c { 0.0 } else { folded })
-}
-
 /// The ring settings the world in `world_root` has or, for a new world, will get from the
 /// config. `None`: not a ring.
 fn world_ring(world_root: &Path) -> Result<Option<RingWorldSettings>, String> {
@@ -738,14 +726,5 @@ mod loop_tests {
         let (_, high) = warp_of(&g, 164.0).unwrap();
         assert!((eye - high - 100.0).abs() < 1e-3);
         assert!(warp_of(&g, g.physical_center_y()).is_none());
-    }
-
-    #[test]
-    fn entities_fold_into_one_lap() {
-        assert_eq!(folded_x(0.0, 16_384), None);
-        assert_eq!(folded_x(16_383.9, 16_384), None);
-        assert_eq!(folded_x(16_384.5, 16_384), Some(0.5));
-        assert_eq!(folded_x(-0.25, 16_384), Some(16_383.75));
-        assert_eq!(folded_x(-1e-13, 16_384), Some(0.0));
     }
 }

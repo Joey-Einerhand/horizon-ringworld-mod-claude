@@ -178,7 +178,6 @@ impl Hooks for Mod {
         let state::World::Ring(settings) = state::world() else {
             return;
         };
-        fold_players(host, settings.circumference_blocks());
         let now = state::tick();
         let reclears = state::due_reclears(now);
         let chunks = state::take_chunks(URGENT_CHUNKS_PER_TICK, CHUNKS_PER_TICK);
@@ -537,26 +536,5 @@ mod tests {
         assert_eq!(super::VERSION, env!("CARGO_PKG_VERSION"));
         let manifest = include_str!("../horizon-mod.toml");
         assert!(manifest.contains(&format!("version = \"{}\"", super::VERSION)));
-    }
-}
-
-/// The loop walked: a player who crossed the seam (X below 0 or at the circumference) moves one
-/// lap back or ahead to the same place in `[0, C)`, where the terrain is the same, keeping their
-/// facing.
-fn fold_players(host: &mut dyn ServerHost, circumference: i32) {
-    for player in host.players().server_players() {
-        let in_overworld = player
-            .dimension(&*host)
-            .is_some_and(|d| d.to_string() == OVERWORLD);
-        if !in_overworld {
-            continue;
-        }
-        let entity = player.entity();
-        let Some([x, y, z]) = entity.position(&*host) else {
-            continue;
-        };
-        if let Some(x) = generator::folded_x(x, circumference) {
-            entity.teleport_to(host, [x, y, z], None);
-        }
     }
 }

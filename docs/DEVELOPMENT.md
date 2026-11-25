@@ -98,13 +98,13 @@ ative\source\<sha>`
   `horizon-launcher play --instance ringworld-dev --world NAME --creative --arg --seed --arg 12345 --arg --control`,
   then drive it with `E:\horizon	argetast\horizon-ctl.exe` (status, command, blocks, screenshot…).
 
-### State on 2026-11-24
+### State on 2026-11-25
 
 | What | Where |
 |---|---|
-| Dev engine | `E:\horizon`, branch `ringworld/dev` = `003f4ed6c2` (merge of the three PR branches + the hook move) |
-| Installed | `developer-347aa10a86567e554038d3a59c060c2c99aceaf42956f67947bdf7efa48a840b`, mod build `native-003f4ed-64e9deca1d18` in `ringworld-dev` |
-| Prebuilt game | `E:\horizon-prebuilt-003f` |
+| Dev engine | `E:\horizon`, branch `ringworld/dev` = `73fd6e533d` (the three PR branches + the hook move + `ringworld/periodic-levels`, all local except the PR branches) |
+| Installed | `developer-9658298dc77c95f8a39770da1bcb9c74085fe6a1b784e4a6a828e42405ae6682` in `ringworld-dev` |
+| Prebuilt game | `E:\horizon-prebuilt-73fd` (built with a patched copy of `prebuilt_game.py` in the session scratchpad: `ROOT` pinned to `E:/horizon`, the two workarounds above, so the checkout stays clean) |
 | Test world | `LoopTest` (seed 12345) in the `ringworld-dev` instance; screenshots `E:\pr-ready-logs\loop\` |
 
 ## Upstream changes (horizon-rust/horizon)

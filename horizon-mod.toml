@@ -11,7 +11,7 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "003f4ed6c261492693f090ee68c048ec02804f60"
+horizon = "73fd6e533da275cf1a193414b2e88fc192d51ff7"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # The ring's shape in the world generator: a ring world's Overworld final_density, bounded by the
@@ -75,4 +75,18 @@ helper = "src/mixins/world_warp.rs"
 bindings = [
     { name = "game", ty = "&Game<'_>", value = "&*self" },
     { name = "camera", ty = "glam::DVec3", value = "camera" },
+]
+
+# The loop walked: a ring world's Overworld is a periodic level of the circumference, stored once
+# at 0 <= X < C. Crossing the seam is crossing a chunk border: no teleport. Players, mobs, items,
+# water and redstone go on into the same chunks, and each player is sent the copy nearest them.
+[[native.mixin]]
+id = "ring-period"
+target = "horizon_client::game::periodic::level_period_x"
+kind = "OVERWRITE"
+fingerprint = "e47e5f9260803c58295081486c370286a2999c6362fb7bc0b8317bbe3c20a6db"
+helper = "src/mixins/period.rs"
+bindings = [
+    { name = "dimension", ty = "&str", value = "dimension" },
+    { name = "seed", ty = "i64", value = "seed" },
 ]

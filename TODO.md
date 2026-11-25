@@ -186,9 +186,13 @@ topology, generation, rendering, UI, commands, networking and persistence.
 - [x] **The loop (2026-11-24, in game):** annular noise map mixin (terrain repeats every C: surface 255/256
       columns match one lap apart), world warp mixin (radius C/2π: the ring closes overhead once), and a
       stopgap `fold_players` (players teleported ±C when they leave `[0, C)`).
-- [ ] **NEXT: the seamless seam** — plan in [`docs/design/seamless-seam.md`](docs/design/seamless-seam.md):
-      engine periodic levels (canonical storage, silent entity fold, per-player chart), then drop
-      `fold_players`. Fixes items, mobs, fluids and the underground differences (aquifer water, ores).
+- [x] **The seamless seam (2026-11-25, in game):** engine periodic levels on `ringworld/periodic-levels`
+      (stored-copy chunks, tickets, streaming, block entities, ticks; entities kept in the players' copy;
+      per-player chart of outbound packets), mod `ring-period` mixin, `fold_players` gone. Walking, items,
+      mobs and water cross the seam. Status table and checks: [`docs/design/seamless-seam.md`](docs/design/seamless-seam.md).
+- [ ] Seam follow-ups: worldgen features/structures across the seam (plan part 4); players a lap apart in
+      multiplayer see each other (chart per pair); portals, maps, compasses, raids (part 8); skip decoding
+      unmoved chunk packets in the chart (perf); upstream proposal for U2.
 - [ ] Canonical server storage X∈[0,C); fold entities that leave the range at end of each Overworld tick;
       vehicles + passengers together; no teleport packets; anti-cheat/movement-validation baseline shift.
 - [ ] Client presentation chart (`presentationX = canonicalX + chartIndex·C`), re-keying of client chunk map;
