@@ -245,7 +245,7 @@ topology, generation, rendering, UI, commands, networking and persistence.
       teleport packet had already moved; now the hub keeps the last X (`periodic-levels` HEAD), not yet in a build.
 - [ ] A lodestone compass on the +period copy points a period away (the client gets the raw target and knows no
       period). Wardens untested.
-- [ ] Structures are cut at the seam: a chunk next to it asks for the starts of chunks past the period by their
+- [x] (2026-11-26, engine `50e156ae03` + `/locate` `76a6dc4b78`, dev `62bf78bda2` installed) Structures continue across the seam: seed 7's mineshaft spans x -16..72 with pieces on both sides. Lap-teleport re-pair (`41c92d2db7`) built but NOT yet checked with two players. Was: structures cut at the seam: a chunk next to it asks for the starts of chunks past the period by their
       raw position (1024.. for 0..), which the generator builds as if those existed, so each side places a
       different structure. Plan: `references` takes starts only from stored chunks, and a seam chunk places the
       starts across it with its region shifted a period (as decoration does: `ProtoChunk::shift_x_chunks`),
