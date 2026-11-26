@@ -102,9 +102,9 @@ ative\source\<sha>`
 
 | What | Where |
 |---|---|
-| Dev engine | `E:\horizon`, branch `ringworld/dev` = `207e9e255f` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper` + `ringworld/far-lattice`; PR status in `docs/upstream/SUBMIT.md`). Every branch is on the fork (pushed 2026-11-26) except periodic-levels `878260bbd9` and dev `207e9e255f`; coordinate-map `5d68b89575` carries a maintainer's main merge that dev doesn't have yet |
-| Installed | `developer-d6e99e91921673ff5820eb794f8df209abdb296cd4b758386b4b8e06e7043e79` in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
-| Prebuilt game | `E:\horizon-builds\prebuilt-207e9` (see \"Faster prebuilt builds\" below) |
+| Dev engine | `E:\horizon`, branch `ringworld/dev` = `f840c82044` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper` + `ringworld/far-lattice`; PR status in `docs/upstream/SUBMIT.md`). Every branch is on the fork (pushed 2026-11-26) except periodic-levels `89198b50fc` and dev `f840c82044` (the `/loot` fix `89198b50fc` isn't in dev yet); coordinate-map `5d68b89575` carries a maintainer's main merge that dev doesn't have yet |
+| Installed | `developer-aa2ea74bab970f7ceb1dbdbf946f201e7184af8dd65bd83d7e152921131da14f` in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
+| Prebuilt game | `E:\horizon-builds\prebuilt-f840c` (see \"Faster prebuilt builds\" below) |
 | Open issues | none blocking; far-terrain panels, seam structures and new-world far-terrain speed fixed 2026-11-26 (mod `3e9707d`). The engine now fixes the seam requests and the density-step bleed itself (periodic-levels, far-lattice); the mod keeps the void skip |
 | Test worlds | `LoopTest` (seed 12345, explored before the seam work) and `SeamTest2` (seed 4242) and `WallTest4` (seed 9090, ready in 11 s; seam and rims checked) and `FlashTest*` (seed 31337, the panel repro) in `ringworld-dev`; screenshots `E:\pr-ready-logs\loop\` |
 

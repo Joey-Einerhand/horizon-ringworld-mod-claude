@@ -222,8 +222,13 @@ topology, generation, rendering, UI, commands, networking and persistence.
       ticks, respawn point, entity rebasing, save/reload, the +period copy, placing and breaking by hand.
       Fixed in the engine (periodic-levels `992c3aecd5`): spawners, beacons (block entities) and sculk sensors on a
       copy did nothing; `/forceload query` at a copy.
-- [ ] Nether portal on a copy: the way back builds a new portal (x 102) instead of finding the one at x −23,
-      125 blocks off (portal POIs are stored; the search doesn't look a period either side). Part 8 below.
+- [x] Third round (2026-11-26), fixed in the engine (periodic-levels up to `89198b50fc`), checked in game unless
+      noted: the Nether way back finds a portal on a copy (the exit search read chunks' blocks at their stored
+      columns); pressure plates on a copy flickered (scheduled ticks ran at the stored position, now at the
+      players' copy: 0 of 80 samples unpowered, was 5); a leash snapped when its mob moved to the players' copy
+      (knots and leashed fences now move with it); pistons on a copy pushed no entities; `/loot ... mine` at a
+      copy (not checked in game). Fine: natural mob spawning on a copy, `/fillbiome`, `/place feature|structure`,
+      `/setworldspawn`, item frames moved by a rebase, lodestone compasses binding at a copy.
 - [x] Second round (2026-11-26): fine on a copy: a map (fills, marks the player), a raid (Raid Omen in the
       copy's village, raiders at x 2-5), an item frame and a leash knot through save/reload, and fast jumps back
       and forth across the seam and to the +period copy (streaming settles, no log lines, no holes).
@@ -231,9 +236,10 @@ topology, generation, rendering, UI, commands, networking and persistence.
       horizon-ctl without the launcher's sign-in, `--game-dir` the instance, guest with `--player-dir`). Across
       the seam both see each other and each other's blocks. A lap apart they saw nothing of each other or the
       mobs around the other: fixed in the engine's entity tracker (periodic-levels `878260bbd9`).
-- [ ] A player teleported by a whole lap keeps seeing the entities it already tracked at their old coordinates
-      until they next move (the chart only maps new packets): drop the tracked set on a jump of half a period.
-- [ ] Lodestone compasses and wardens untested.
+- [~] A player teleported by a whole lap kept seeing the entities it already tracked at their old coordinates:
+      it is now made to pair them again (engine `b819ebb44d`); not yet checked with two players.
+- [ ] A lodestone compass on the +period copy points a period away (the client gets the raw target and knows no
+      period). Wardens untested. Structures are cut at the seam (starts chosen by raw chunk position).
 - [ ] Seam follow-ups: structure pieces across the seam; portals and lodestone compasses (part 8; maps and
       raids work); skip decoding unmoved chunk packets in the chart (perf); upstream proposal for U2.
 - [ ] Canonical server storage X∈[0,C); fold entities that leave the range at end of each Overworld tick;

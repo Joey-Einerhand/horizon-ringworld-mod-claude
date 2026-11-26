@@ -3,7 +3,7 @@
 Everything the mod needs from the engine, as pull requests to open or update once
 horizon-rust/horizon is reachable again (it went 404 on 2026-11-24 under a spam rate limit).
 Each branch is in `E:\horizon` and on the fork (`Joey-Einerhand/horizon`), every local head pushed on
-2026-11-26, and all of them are merged into `ringworld/dev` (`207e9e255f`), which is what the mod builds
+2026-11-26, and all of them are merged into `ringworld/dev` (`f840c82044`), which is what the mod builds
 against (dev doesn't have coordinate-map's newer main merge yet; merge it in when you next build
 the engine).
 
@@ -29,7 +29,7 @@ fetch the fork's branch before pushing any of them (a partial clone needs
 | 1 | #20415 structure markers | `ringworld/structure-markers` (`122750197d`) | 12 files, +317 −8 | #20410 | open; nothing to change |
 | 2 | #20416 coordinate map | `ringworld/coordinate-map` (`5d68b89575`) | 17 files, +578 −40 vs `9c197a46d6` | #20411 | open; hook move and the maintainer's main merge pushed |
 | 3 | #20417 world warp | `ringworld/world-warp` (`0decf9bb12`) | 38 files, +750 −66 | #20412 | open; merge main, answer review |
-| 4 | **new** periodic levels | `ringworld/periodic-levels` (`878260bbd9`) | 40 files, +1474 −115 | #20413 (proposal) | to open |
+| 4 | **new** periodic levels | `ringworld/periodic-levels` (`89198b50fc`) | 44 files, +1605 −129 | #20413 (proposal) | to open |
 | 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`c85601e017`) | 12 files, +166 −5 | none yet | issue + PR to open |
 | 6 | **new** far lattice | `ringworld/far-lattice` (`0062d43105`) | 2 files, +112 −2 | none yet | issue + PR to open |
 
@@ -156,6 +156,12 @@ Spec: #20413.
 - **Players a lap apart.** On a periodic level the entity tracker measures X the short way round,
   reaches chunks the same way and checks the client holds its chart's copy of the entity's chunk, so
   two players at the same place in two copies see each other and the mobs around them.
+- **Things kept at stored positions act in the players' copy.** Due block and fluid ticks run at the
+  copy nearest the players (`Ticks::in_view`), as do moving pistons' pushes, so a pressure plate on a
+  copy no longer lets go between presses and a piston on a copy pushes entities. Rebasing moves knots
+  and the fences mobs and boats are leashed to with them. The Nether exit search reads each chunk's
+  portal blocks at the copy searched. A player that goes half a period in a tick (a teleport by a lap)
+  pairs its entities again. `/loot ... mine` reads its location at any copy.
 - **Far terrain asks the stored copy.** Far terrain is drawn where the player is, which past the seam
   is another copy. `Streaming::lod_source` wraps the level's source (`streaming/periodic_lod.rs`) so
   every sample, detail request and observed chunk goes to the stored column and the answer comes back
@@ -166,9 +172,8 @@ Spec: #20413.
 Without a period nothing changes: the chart looks at no packet unless some level of the server
 repeats, and every canonicalisation is a branch on 0.
 
-Not covered: structure pieces across the seam (a piece's box is in one copy); a Nether portal on a
-copy (the way back doesn't find it); lodestone compasses. A player teleported by a whole lap keeps
-seeing the entities it already tracked at their old coordinates until they next move.
+Not covered: structure pieces across the seam (a piece's box is in one copy); a lodestone compass
+aims at its target's raw position (the client knows no period).
 
 ## Kind
 
@@ -207,12 +212,15 @@ In game on a ring world (period 16384) with the mod that answers the hook:
 - two players over LAN (offline mode): across the seam each sees the other where they stand and the
   blocks the other places on either side; a lap apart (x 4.5 and 16388.5) each sees the other and the
   guest sees the pigs around the host at its own copy (x ≈ 16385–16390; before, none);
+- on a copy: a pressure plate with a pig on it stays pressed (it flickered), a leashed pig keeps its
+  lead when it moves to the player's copy, a piston pushes an armor stand, and the way back from the
+  Nether arrives at the copy's portal at x −104 instead of building another;
 - far terrain past the seam (x −1600) draws the stored copy's structures, which stay when the real
   chunks load;
 - a diamond item summoned at 16400 is picked up; a pig summoned at 16398 follows into the stored copy
   after the player goes back a lap.
 
-Tests: `lan::entity::tests::a_periodic_level_tracks_the_short_way_round`, `periodic::tests::a_stored_block_ticks_in_the_copy_its_players_are_in`, `world::tests::a_chests_loot_is_found_from_every_copy`, `streaming::periodic_lod::tests` (2), `chunk_map::tests::a_periodic_map_names_one_column_by_every_copy`,
+Tests: `level::ticks::tests::a_due_tick_runs_in_the_copy_its_players_are_in`, `lan::entity::tests::a_periodic_level_tracks_the_short_way_round`, `periodic::tests::a_stored_block_ticks_in_the_copy_its_players_are_in`, `world::tests::a_chests_loot_is_found_from_every_copy`, `streaming::periodic_lod::tests` (2), `chunk_map::tests::a_periodic_map_names_one_column_by_every_copy`,
 `ticket_levels::tests::tickets_reach_across_the_seam`, `chart::tests` (4), `periodic::tests`.
 
 🤖 Agent: Claude Opus 5.5 via Claude Code: implemented the periodic levels, their tests and the in-game check.
