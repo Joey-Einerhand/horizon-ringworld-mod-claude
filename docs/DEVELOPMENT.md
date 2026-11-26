@@ -102,10 +102,10 @@ ative\source\<sha>`
 
 | What | Where |
 |---|---|
-| Dev engine | `E:\horizon`, branch `ringworld/dev` = `75ed4d12e6` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper`; PR status in `docs/upstream/SUBMIT.md`). All branches pushed to the fork on 2026-11-26 (coordinate-map `5d68b89575` with a maintainer's main merge folded in) |
-| Installed | `developer-96462e1d5e6b3e652232866510cbd072d7d5330539c441ca218922c4972a68c3` in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
-| Prebuilt game | `E:\horizon-builds\prebuilt-75ed` (see \"Faster prebuilt builds\" below) |
-| Open issues | none blocking; far-terrain panels, seam structures and new-world far-terrain speed fixed 2026-11-26 (mod `3e9707d`). Engine follow-ups 6 and 7 in `docs/upstream/SUBMIT.md` |
+| Dev engine | `E:\horizon`, branch `ringworld/dev` = `99c973d7c6` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper` + `ringworld/far-lattice`; PR status in `docs/upstream/SUBMIT.md`). On the fork: everything up to dev `75ed4d12e6` and coordinate-map `5d68b89575` (a maintainer's main merge folded in, not yet in dev); periodic-levels `ba2de6ddea`, far-lattice `0062d43105` and dev `99c973d7c6` are local only |
+| Installed | `developer-a417633f4fb3a76b8fac670f98d2661ad061592b664db1f70391a95c783705a8` in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
+| Prebuilt game | `E:\horizon-builds\prebuilt-99c97` (see \"Faster prebuilt builds\" below) |
+| Open issues | none blocking; far-terrain panels, seam structures and new-world far-terrain speed fixed 2026-11-26 (mod `3e9707d`). The engine now fixes the seam requests and the density-step bleed itself (periodic-levels, far-lattice); the mod keeps the void skip |
 | Test worlds | `LoopTest` (seed 12345, explored before the seam work) and `SeamTest2` (seed 4242) and `WallTest4` (seed 9090, ready in 11 s; seam and rims checked) and `FlashTest*` (seed 31337, the panel repro) in `ringworld-dev`; screenshots `E:\pr-ready-logs\loop\` |
 
 ### Faster prebuilt builds (2026-11-25)

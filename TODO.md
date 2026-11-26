@@ -202,10 +202,10 @@ topology, generation, rendering, UI, commands, networking and persistence.
       reach a rim are drawn as wall (`far_cell_z`).
 - [x] Light panels at the loaded-chunk / far-terrain boundary (2026-11-26): the far generator interpolates
       density across cells, so the rims' solid bled ~2 columns into the interior up to 2 below the wall top;
-      `far_terrain.rs` reads those columns past the bleed (`generator::far_unbled_z`). Found with the
+      fixed in the engine (`ringworld/far-lattice`: steep columns sampled on their own). Found with the
       `RINGWORLD_FAR_DEBUG=1` tint (emerald grid, gold detail, lapis column).
 - [x] Far terrain showed villages/ruined portals past the seam that real chunks lack: requests now go to the
-      stored copy (x mod circumference) and come back at the copy asked.
+      stored copy (x mod circumference) and come back at the copy asked (engine, periodic-levels).
 - [x] Far terrain slow to fill in new worlds: tiles and detail chunks wholly outside the band are answered
       void without sampling (all tiles in ~2 s, full detail ~12 s after stopping, from >60 s).
 - [ ] Far terrain outside the band: show what players built there (saved chunks, loaded-chunk summaries)

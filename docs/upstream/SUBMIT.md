@@ -3,7 +3,7 @@
 Everything the mod needs from the engine, as pull requests to open or update once
 horizon-rust/horizon is reachable again (it went 404 on 2026-11-24 under a spam rate limit).
 Each branch is in `E:\horizon` and on the fork (`Joey-Einerhand/horizon`), every local head pushed on
-2026-11-26, and all of them are merged into `ringworld/dev` (`75ed4d12e6`), which is what the mod builds
+2026-11-26, and all of them are merged into `ringworld/dev` (`99c973d7c6`), which is what the mod builds
 against (dev doesn't have coordinate-map's newer main merge yet; merge it in when you next build
 the engine).
 
@@ -29,10 +29,12 @@ fetch the fork's branch before pushing any of them (a partial clone needs
 | 1 | #20415 structure markers | `ringworld/structure-markers` (`122750197d`) | 12 files, +317 −8 | #20410 | open; nothing to change |
 | 2 | #20416 coordinate map | `ringworld/coordinate-map` (`5d68b89575`) | 17 files, +578 −40 vs `9c197a46d6` | #20411 | open; hook move and the maintainer's main merge pushed |
 | 3 | #20417 world warp | `ringworld/world-warp` (`0decf9bb12`) | 38 files, +750 −66 | #20412 | open; merge main, answer review |
-| 4 | **new** periodic levels | `ringworld/periodic-levels` (`c9f9907eb8`) | 29 files, +1101 −106 | #20413 (proposal) | to open |
+| 4 | **new** periodic levels | `ringworld/periodic-levels` (`ba2de6ddea`) | 30 files, +1327 −107 | #20413 (proposal) | to open |
 | 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`c85601e017`) | 12 files, +166 −5 | none yet | issue + PR to open |
+| 6 | **new** far lattice | `ringworld/far-lattice` (`0062d43105`) | 2 files, +112 −2 | none yet | issue + PR to open |
 
-Merge order that avoids conflicts: 1, 2, 5, then 3 and 4 in any order. 1, 2 and 5 each add the same two
+Merge order that avoids conflicts: 1, 2, 5, then 3 and 4 in any order; 6 stands alone (it touches only
+`lod_grid` and the mod-density tests, and merged into dev without a conflict). 1, 2 and 5 each add the same two
 `horizon-world` dependencies (`horizon-mod-api-macros`, `horizon-engine-slots`), and git merges the
 identical lines cleanly. Both 2 and 5 edit `OverworldGenerator::for_world_with_settings`; the
 resolved form is in `ringworld/dev` (commit `17c083ca09`):
@@ -142,6 +144,12 @@ Spec: #20413.
   and while a seam chunk decorates, its neighbour across the seam stands at its copy's position
   (`ProtoChunk::shift_x_chunks`, with its ticks, biomes, block entity data and entities) and goes
   back afterwards with what the features placed in it.
+- **Far terrain asks the stored copy.** Far terrain is drawn where the player is, which past the seam
+  is another copy. `Streaming::lod_source` wraps the level's source (`streaming/periodic_lod.rs`) so
+  every sample, detail request and observed chunk goes to the stored column and the answer comes back
+  at the copy asked. Without it the generator decorated chunks at copy positions, seeded differently
+  from the real ones: the far view showed villages and ruined portals that were gone once the real
+  chunks loaded, and saved chunks were never read there.
 
 Without a period nothing changes: the chart looks at no packet unless some level of the server
 repeats, and every canonicalisation is a branch on 0.
@@ -178,10 +186,12 @@ In game on a ring world (period 16384) with the mod that answers the hook:
 - a new ring world is ready in 11 s and idles at one core once far terrain has filled in, and its seam
   chunks are decorated like any other (88 and 58 ore blocks
   in the two chunks meeting at x 0 against 55 and 68 further on);
+- far terrain past the seam (x −1600) draws the stored copy's structures, which stay when the real
+  chunks load;
 - a diamond item summoned at 16400 is picked up; a pig summoned at 16398 follows into the stored copy
   after the player goes back a lap.
 
-Tests: `chunk_map::tests::a_periodic_map_names_one_column_by_every_copy`,
+Tests: `streaming::periodic_lod::tests` (2), `chunk_map::tests::a_periodic_map_names_one_column_by_every_copy`,
 `ticket_levels::tests::tickets_reach_across_the_seam`, `chart::tests` (4), `periodic::tests`.
 
 🤖 Agent: Claude Opus 5.5 via Claude Code: implemented the periodic levels, their tests and the in-game check.
@@ -255,23 +265,73 @@ branch: fine before the PR opens and nobody else builds on it, never after.
 
 ---
 
-## Follow-ups found in testing (no branch yet)
+## 6. New: far lattice
 
-Found while fixing the mod's far terrain on 2026-11-26; the mod works around both in
-`src/far_terrain.rs`, so neither blocks it. Each would be an issue first, then a PR.
+**Issue first** (then claim it with `🤖 Agent: /claim`):
 
-6. **Far terrain on a periodic level asks the copy, not the stored chunk** (follow-up to #4). The far
-   view is drawn where the player is, so past the seam it requests detail chunks and tile samples at
-   copies (`x` outside `0..period`). Terrain noise repeats, but decoration and structure placement are
-   seeded by real chunk positions, so the far view shows villages and ruined portals that the real
-   (stored) chunks never get, and saved edits there are missed. Fix: `Lod` (or the sampler it wraps)
-   maps every request to `x.rem_euclid(period)` and hands the answer back at the copy asked, as
-   `RingSampler::request_detail`/`drain_details`/`grid` do in the mod. Kind `bug(world)` once #4 is in.
-7. **Far samples disagree with generated chunks next to a sharp density edge** (to investigate). A mod
-   density node that is a step (the ring's rims: solid up to the wall top, air one block in) comes out
-   about two blocks wider in far terrain (`Generator::lod_grid`) than in the chunk generator, solid to
-   two blocks under the top. Likely the far path evaluates nodes outside `interpolated` on its coarse
-   lattice. Check with a test that compares `lod_grid` columns to a generated chunk's heightmap for a
-   graph with a step; vanilla graphs may show the same near structures' beardifier. Kind
-   `bug(worldgen)` if confirmed.
+> **Title:** `bug(worldgen): far terrain moves a sharp density step up to 3 blocks from where chunks have it`
+>
+> `GeneratorWorker::lod_grid` samples the final density on a lattice 4 blocks apart and blends between the points, including the parts of the graph outside `interpolated`, which the chunk generator evaluates at every block. A step there (a steep cliff, a mod density function's wall) comes out up to 3 columns off in far tiles of 1 and 2 blocks a cell, so near far terrain shows terrain the chunks don't have, or leaves out terrain they do, until the real chunks load. Seen on a ring world as a one-block pillar of stone, dirt and grass standing in front of a wall in far terrain.
+>
+> 🤖 Agent: Claude Opus 5.5 via Claude Code: drafted this issue.
 
+**Title:** `bug(worldgen): far tiles keep a density step where chunks have it`
+
+**Body:**
+
+```markdown
+## What and why
+
+`lod_grid` samples the final density on a lattice 4 blocks apart and blends between lattice points.
+The chunk generator only interpolates the parts of the graph inside `interpolated`; the rest it
+evaluates at each block. So a sharp step outside `interpolated` (a steep cliff, a mod density
+function's wall) moved by up to 3 columns in far tiles of 1 and 2 blocks a cell, the tiles nearest
+the player, and the near far view disagreed with the chunks it stands in for.
+
+Now a column between lattice points whose four corners differ in height by more than two vertical
+steps (16 blocks) is sampled on its own, a one-column volume through the same graph. Elsewhere
+nothing changes. Tiles 4 blocks a cell and wider have every column on the lattice and are unaffected.
+
+Fixes #<issue>.
+
+**Cost.** This makes the narrowest far tiles slower to sample. `lod_grid_bench` (seed 0, 40 tiles,
+release, Full far detail):
+
+| Tile level | Cell width | Before | After |
+|---|---|---|---|
+| 0 | 1 block | 2.6 ms/tile | 2.8 ms/tile (+8 %) |
+| 1 | 2 blocks | 4.4 ms/tile | 5.1 ms/tile (+16 %) |
+| 2 | 4 blocks | 10.7 ms/tile | 12.3 ms/tile (bench tiles off the lattice; aligned in game) |
+
+The cost grows with how much of a tile is steep: flat land pays nothing, mountains and walls pay
+most. The outputs at levels 0 and 1 are unchanged on that seed. The obvious fix, sampling every
+column of a narrow tile, cost 100 times as much (261 ms/tile at level 0), so it isn't that.
+
+## Kind
+
+- [x] bug: a crash or a breakage
+
+## Layer
+
+Engine: `horizon-world` (`worldgen/generator.rs`, `lod_grid`). No new dependencies.
+
+## Vanilla reference
+
+Vanilla has no far terrain. The chunk generator it is checked against is `NoiseChunk`'s split:
+`interpolated` parts cell-interpolated, the rest per block.
+
+## Self-check
+
+<!-- pr_ready block -->
+
+## Proof
+
+`worldgen::generator::mod_density_tests::narrow_far_cells_keep_a_step_where_chunks_have_it`: a mod
+density function with a wall at z <= 1 (top 151 there, 71 past it); chunk fill and far tiles 1 and 2
+blocks a cell put every column's surface at the same height. It fails before the change (far terrain
+1 block a cell at 0 1) and passes after; the other five mod-density tests still pass. In game on a ring
+world, the one-block pillar of stone, dirt and grass that flashed in front of the far walls is gone
+(with the mod's own workaround removed).
+
+🤖 Agent: Claude Opus 5.5 via Claude Code: found the cause, implemented the fix, its test and the measurements.
+```
