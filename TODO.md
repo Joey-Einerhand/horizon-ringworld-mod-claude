@@ -212,7 +212,8 @@ topology, generation, rendering, UI, commands, networking and persistence.
       while keeping the skip of untouched void (no generator sampling for tiles with nothing built; e.g. an
       index of saved chunks outside the band, read only for tiles that overlap one). Building outside the
       band is allowed (2026-11-26: the refuse-placement rule was dropped).
-- [ ] Generated chests in structures are always empty (reported 2026-11-26; loot tables not filled?).
+- [x] Generated chests in structures were empty past the seam (2026-11-26): pending loot is kept at the stored
+      position and was looked up at the copy; fixed in the engine (periodic-levels `a5dce2d280`).
 - [ ] Worlds made before 2026-11-25 can show far terrain unshaped where half-generated chunks were saved
       before shaping: reshaping saved protos on load would fix them.
 - [ ] Seam follow-ups: structure pieces across the seam; players a lap apart in
