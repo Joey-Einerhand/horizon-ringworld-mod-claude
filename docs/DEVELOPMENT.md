@@ -98,14 +98,14 @@ ative\source\<sha>`
   `horizon-launcher play --instance ringworld-dev --world NAME --creative --arg --seed --arg 12345 --arg --control`,
   then drive it with `E:\horizon	argetast\horizon-ctl.exe` (status, command, blocks, screenshot…).
 
-### State on 2026-11-25
+### State on 2026-11-26
 
 | What | Where |
 |---|---|
-| Dev engine | `E:\horizon`, branch `ringworld/dev` = `75ed4d12e6` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper`; PR status in `docs/upstream/SUBMIT.md`). Pushed to the fork up to dev `2eb2e46fbd`; later commits (periodic-levels `c9f9907eb8`, chunk-shaper `c85601e017`, dev `75ed4d12e6`) are local only |
+| Dev engine | `E:\horizon`, branch `ringworld/dev` = `75ed4d12e6` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper`; PR status in `docs/upstream/SUBMIT.md`). All branches pushed to the fork on 2026-11-26 (coordinate-map `5d68b89575` with a maintainer's main merge folded in) |
 | Installed | `developer-96462e1d5e6b3e652232866510cbd072d7d5330539c441ca218922c4972a68c3` in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
 | Prebuilt game | `E:\horizon-builds\prebuilt-75ed` (see \"Faster prebuilt builds\" below) |
-| Open issue | light panels at the loaded-chunk / far-terrain boundary: TODO.md §3.4 "NEXT" (repro and what was ruled out) |
+| Open issues | none blocking; far-terrain panels, seam structures and new-world far-terrain speed fixed 2026-11-26 (mod `3e9707d`). Engine follow-ups 6 and 7 in `docs/upstream/SUBMIT.md` |
 | Test worlds | `LoopTest` (seed 12345, explored before the seam work) and `SeamTest2` (seed 4242) and `WallTest4` (seed 9090, ready in 11 s; seam and rims checked) and `FlashTest*` (seed 31337, the panel repro) in `ringworld-dev`; screenshots `E:\pr-ready-logs\loop\` |
 
 ### Faster prebuilt builds (2026-11-25)

@@ -2,11 +2,17 @@
 
 Everything the mod needs from the engine, as pull requests to open or update once
 horizon-rust/horizon is reachable again (it went 404 on 2026-11-24 under a spam rate limit).
-Each branch is in `E:\horizon` and on the fork (`Joey-Einerhand/horizon`, pushed 2026-11-25), and all
-of them are merged into `ringworld/dev` (`75ed4d12e6`), which is what the mod builds against.
+Each branch is in `E:\horizon` and on the fork (`Joey-Einerhand/horizon`), every local head pushed on
+2026-11-26, and all of them are merged into `ringworld/dev` (`75ed4d12e6`), which is what the mod builds
+against (dev doesn't have coordinate-map's newer main merge yet; merge it in when you next build
+the engine).
 
 Every branch is based on `origin/main` at `3e49ea536b` (world-warp is based on `2e7d2c6bb6`), the
-last main we could fetch. Before posting anything:
+last main we could fetch, except coordinate-map: on 2026-11-24 a maintainer (rdbtCVS) pushed to it a
+merge of `origin/main` up to `9c197a46d6` and a `launcher/Cargo.lock` update; that is merged back in
+(`5d68b89575`, `cargo check -p horizon-world --tests` clean). Expect the same on the other open PRs, so
+fetch the fork's branch before pushing any of them (a partial clone needs
+`git -c fetch.negotiationAlgorithm=noop fetch fork <branch>` there). Before posting anything:
 
 1. `git fetch origin`, then on each branch run `git merge origin/main` (never rebase: maintainers may
    have pushed to the open PRs). Resolve, build, and rerun the touched crates' tests.
@@ -21,7 +27,7 @@ last main we could fetch. Before posting anything:
 | # | PR | Branch (head) | Size vs base | Issue | State |
 |---|---|---|---|---|---|
 | 1 | #20415 structure markers | `ringworld/structure-markers` (`122750197d`) | 12 files, +317 −8 | #20410 | open; nothing to change |
-| 2 | #20416 coordinate map | `ringworld/coordinate-map` (`76e6c5ac6d`, fork has `1904289c32`) | 16 files, +569 −40 | #20411 | open; push the hook move |
+| 2 | #20416 coordinate map | `ringworld/coordinate-map` (`5d68b89575`) | 17 files, +578 −40 vs `9c197a46d6` | #20411 | open; hook move and the maintainer's main merge pushed |
 | 3 | #20417 world warp | `ringworld/world-warp` (`0decf9bb12`) | 38 files, +750 −66 | #20412 | open; merge main, answer review |
 | 4 | **new** periodic levels | `ringworld/periodic-levels` (`c9f9907eb8`) | 29 files, +1101 −106 | #20413 (proposal) | to open |
 | 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`c85601e017`) | 12 files, +166 −5 | none yet | issue + PR to open |
@@ -244,4 +250,28 @@ used to reshape each one after it had been sent.
 
 **Before opening #4:** `ringworld/periodic-levels` holds a temporary diagnostic commit
 ("DIAG: log why decoration doesn't start") that the next commit removes. The PR isn't open yet, so
-squash or drop it then (`git rebase -i` is fine before anyone else has the branch).
+squash or drop it then. It is on the fork since 2026-11-26, so that takes a force-push of the fork
+branch: fine before the PR opens and nobody else builds on it, never after.
+
+---
+
+## Follow-ups found in testing (no branch yet)
+
+Found while fixing the mod's far terrain on 2026-11-26; the mod works around both in
+`src/far_terrain.rs`, so neither blocks it. Each would be an issue first, then a PR.
+
+6. **Far terrain on a periodic level asks the copy, not the stored chunk** (follow-up to #4). The far
+   view is drawn where the player is, so past the seam it requests detail chunks and tile samples at
+   copies (`x` outside `0..period`). Terrain noise repeats, but decoration and structure placement are
+   seeded by real chunk positions, so the far view shows villages and ruined portals that the real
+   (stored) chunks never get, and saved edits there are missed. Fix: `Lod` (or the sampler it wraps)
+   maps every request to `x.rem_euclid(period)` and hands the answer back at the copy asked, as
+   `RingSampler::request_detail`/`drain_details`/`grid` do in the mod. Kind `bug(world)` once #4 is in.
+7. **Far samples disagree with generated chunks next to a sharp density edge** (to investigate). A mod
+   density node that is a step (the ring's rims: solid up to the wall top, air one block in) comes out
+   about two blocks wider in far terrain (`Generator::lod_grid`) than in the chunk generator, solid to
+   two blocks under the top. Likely the far path evaluates nodes outside `interpolated` on its coarse
+   lattice. Check with a test that compares `lod_grid` columns to a generated chunk's heightmap for a
+   graph with a step; vanilla graphs may show the same near structures' beardifier. Kind
+   `bug(worldgen)` if confirmed.
+
