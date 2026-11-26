@@ -216,6 +216,15 @@ topology, generation, rendering, UI, commands, networking and persistence.
       position and was looked up at the copy; fixed in the engine (periodic-levels `a5dce2d280`).
 - [ ] Worlds made before 2026-11-25 can show far terrain unshaped where half-generated chunks were saved
       before shaping: reshaping saved protos on load would fix them.
+- [x] Seam bug round (2026-11-26, `ChestTest1`, seed 31337). Fine across the seam and at copies: blocks and
+      commands, a double chest split by it, furnace, sign, hopper, water and lava, redstone, repeaters, pistons,
+      falling sand, light, items, arrows, XP, TNT, mob pathing, minecart, villager bed, pressure plates, random
+      ticks, respawn point, entity rebasing, save/reload, the +period copy, placing and breaking by hand.
+      Fixed in the engine (periodic-levels `992c3aecd5`): spawners, beacons (block entities) and sculk sensors on a
+      copy did nothing; `/forceload query` at a copy.
+- [ ] Nether portal on a copy: the way back builds a new portal (x 102) instead of finding the one at x −23,
+      125 blocks off (portal POIs are stored; the search doesn't look a period either side). Part 8 below.
+- [ ] Not tested yet: multiplayer near the seam, maps and compasses, raids, wardens.
 - [ ] Seam follow-ups: structure pieces across the seam; players a lap apart in
       multiplayer see each other (chart per pair); portals, maps, compasses, raids (part 8); skip decoding
       unmoved chunk packets in the chart (perf); upstream proposal for U2.

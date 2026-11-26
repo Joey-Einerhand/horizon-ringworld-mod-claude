@@ -3,7 +3,7 @@
 Everything the mod needs from the engine, as pull requests to open or update once
 horizon-rust/horizon is reachable again (it went 404 on 2026-11-24 under a spam rate limit).
 Each branch is in `E:\horizon` and on the fork (`Joey-Einerhand/horizon`), every local head pushed on
-2026-11-26, and all of them are merged into `ringworld/dev` (`f2ade820d9`), which is what the mod builds
+2026-11-26, and all of them are merged into `ringworld/dev` (`ac41b76b13`), which is what the mod builds
 against (dev doesn't have coordinate-map's newer main merge yet; merge it in when you next build
 the engine).
 
@@ -29,7 +29,7 @@ fetch the fork's branch before pushing any of them (a partial clone needs
 | 1 | #20415 structure markers | `ringworld/structure-markers` (`122750197d`) | 12 files, +317 −8 | #20410 | open; nothing to change |
 | 2 | #20416 coordinate map | `ringworld/coordinate-map` (`5d68b89575`) | 17 files, +578 −40 vs `9c197a46d6` | #20411 | open; hook move and the maintainer's main merge pushed |
 | 3 | #20417 world warp | `ringworld/world-warp` (`0decf9bb12`) | 38 files, +750 −66 | #20412 | open; merge main, answer review |
-| 4 | **new** periodic levels | `ringworld/periodic-levels` (`a5dce2d280`) | 34 files, +1369 −109 | #20413 (proposal) | to open |
+| 4 | **new** periodic levels | `ringworld/periodic-levels` (`992c3aecd5`) | 38 files, +1450 −135 | #20413 (proposal) | to open |
 | 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`c85601e017`) | 12 files, +166 −5 | none yet | issue + PR to open |
 | 6 | **new** far lattice | `ringworld/far-lattice` (`0062d43105`) | 2 files, +112 −2 | none yet | issue + PR to open |
 
@@ -148,6 +148,11 @@ Spec: #20413.
   position and read from any copy (`World::block_entity_extras`, `container_stack_limit`,
   `take_block_pending` and the command paths); read at the copy, a generated chest past the seam
   opened empty.
+- **Block entities and sculk listeners at every copy.** Each block entity ticks at the copy nearest
+  the players (`PeriodicView`, shared with entity rebasing): ticked at its stored position, a spawner,
+  beacon, trial spawner or vault beside a player on another copy looked for players a period away.
+  Sculk listeners are indexed at stored positions and an event looks them up a period either side,
+  handing each over at its copy nearest the event. `/forceload query` names the stored column.
 - **Far terrain asks the stored copy.** Far terrain is drawn where the player is, which past the seam
   is another copy. `Streaming::lod_source` wraps the level's source (`streaming/periodic_lod.rs`) so
   every sample, detail request and observed chunk goes to the stored column and the answer comes back
@@ -192,12 +197,15 @@ In game on a ring world (period 16384) with the mod that answers the hook:
   in the two chunks meeting at x 0 against 55 and 68 further on);
 - a ruined portal's chest at x −806 (a copy) keeps `minecraft:chests/ruined_portal` and fills when
   opened (it opened empty before);
+- on a copy beside the seam (x −4, −2): a pig spawner spawns, a beacon gives Speed, a sculk sensor
+  hears a plank placed beside it and one broken across the seam, and `/forceload query` sees the
+  forced chunk (none of them did before);
 - far terrain past the seam (x −1600) draws the stored copy's structures, which stay when the real
   chunks load;
 - a diamond item summoned at 16400 is picked up; a pig summoned at 16398 follows into the stored copy
   after the player goes back a lap.
 
-Tests: `world::tests::a_chests_loot_is_found_from_every_copy`, `streaming::periodic_lod::tests` (2), `chunk_map::tests::a_periodic_map_names_one_column_by_every_copy`,
+Tests: `periodic::tests::a_stored_block_ticks_in_the_copy_its_players_are_in`, `world::tests::a_chests_loot_is_found_from_every_copy`, `streaming::periodic_lod::tests` (2), `chunk_map::tests::a_periodic_map_names_one_column_by_every_copy`,
 `ticket_levels::tests::tickets_reach_across_the_seam`, `chart::tests` (4), `periodic::tests`.
 
 🤖 Agent: Claude Opus 5.5 via Claude Code: implemented the periodic levels, their tests and the in-game check.
