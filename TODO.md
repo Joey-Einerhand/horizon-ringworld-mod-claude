@@ -227,11 +227,15 @@ topology, generation, rendering, UI, commands, networking and persistence.
 - [x] Second round (2026-11-26): fine on a copy: a map (fills, marks the player), a raid (Raid Omen in the
       copy's village, raiders at x 2-5), an item frame and a leash knot through save/reload, and fast jumps back
       and forth across the seam and to the +period copy (streaming settles, no log lines, no holes).
-- [ ] Multiplayer near the seam untested: a second local client is refused by the LAN host's online mode
-      (needs a second signed-in account). Lodestone compasses and wardens untested.
-- [ ] Seam follow-ups: structure pieces across the seam; players a lap apart in
-      multiplayer see each other (chart per pair); portals, maps, compasses, raids (part 8); skip decoding
-      unmoved chunk packets in the chart (perf); upstream proposal for U2.
+- [x] Multiplayer near the seam (2026-11-26): host and guest over LAN in offline mode (host started by
+      horizon-ctl without the launcher's sign-in, `--game-dir` the instance, guest with `--player-dir`). Across
+      the seam both see each other and each other's blocks. A lap apart they saw nothing of each other or the
+      mobs around the other: fixed in the engine's entity tracker (periodic-levels `878260bbd9`).
+- [ ] A player teleported by a whole lap keeps seeing the entities it already tracked at their old coordinates
+      until they next move (the chart only maps new packets): drop the tracked set on a jump of half a period.
+- [ ] Lodestone compasses and wardens untested.
+- [ ] Seam follow-ups: structure pieces across the seam; portals and lodestone compasses (part 8; maps and
+      raids work); skip decoding unmoved chunk packets in the chart (perf); upstream proposal for U2.
 - [ ] Canonical server storage X∈[0,C); fold entities that leave the range at end of each Overworld tick;
       vehicles + passengers together; no teleport packets; anti-cheat/movement-validation baseline shift.
 - [ ] Client presentation chart (`presentationX = canonicalX + chartIndex·C`), re-keying of client chunk map;

@@ -96,7 +96,7 @@ pickup, targeting and pathing need nothing. Inbound packets need no rewrite.
 | Per-player chart | `horizon-protocol/src/chart.rs`: per-connection rewrite of ~23 positional clientbound packets to the nearest copy; level from `Login`/`Respawn` + `set_level_period` table, viewer from `PlayerPosition` + `set_viewer` each tick; hooked in `ConnWriter::for_client` | done + tests |
 | Routing | `lan/hub.rs` `period_x`, `in_chart`; `hub/block_changes.rs` maps a world key to each player's copy | done |
 | Worldgen across the seam (trees/structures cut) | part 4 | not yet |
-| Multiplayer: players a lap apart in their copies | they don't see each other | not yet |
+| Multiplayer: players a lap apart in their copies | tracker measures X the short way round | done (2026-11-26) |
 | Portals, maps, compasses, raids | part 8 | not yet |
 
 Mod side: `ring-period` mixin (`src/mixins/period.rs`), `fold_players` and `folded_x` removed.
