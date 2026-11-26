@@ -200,14 +200,19 @@ topology, generation, rendering, UI, commands, networking and persistence.
       built before its settings and seed: walls were shaped with seed 0 and redone by the after-load pass,
       12.5 M blocks; now 0); far terrain is always wrapped (wall blocks looked up lazily); far cells that
       reach a rim are drawn as wall (`far_cell_z`).
-- [ ] **NEXT: light panels at the loaded-chunk / far-terrain boundary.** Repro: new world, fly up at once,
-      look along the band, move fast (render distance 12, `lodDistance` 512). Pale stone slabs with a dirt
-      and grass top flash on the walls where loaded chunks end and far terrain begins, then go. Checked:
-      real chunks are walls (after-load pass changes 0 blocks), every far rim column the sampler returns is
-      wall, every observed (loaded-chunk summary) rim column is wall; none right after a jump, they appear
-      as chunks stream in. Suspect the engine's far-terrain cutout/edge faces (`lod/mesh.rs` `EdgeColumn`,
-      `lod.rs` tile selection and cutout). Next step: an engine diagnostic (tint far tiles by source, or log
-      edge columns drawn at rim Z), ~20 min per engine rebuild.
+- [x] Light panels at the loaded-chunk / far-terrain boundary (2026-11-26): the far generator interpolates
+      density across cells, so the rims' solid bled ~2 columns into the interior up to 2 below the wall top;
+      `far_terrain.rs` reads those columns past the bleed (`generator::far_unbled_z`). Found with the
+      `RINGWORLD_FAR_DEBUG=1` tint (emerald grid, gold detail, lapis column).
+- [x] Far terrain showed villages/ruined portals past the seam that real chunks lack: requests now go to the
+      stored copy (x mod circumference) and come back at the copy asked.
+- [x] Far terrain slow to fill in new worlds: tiles and detail chunks wholly outside the band are answered
+      void without sampling (all tiles in ~2 s, full detail ~12 s after stopping, from >60 s).
+- [ ] Far terrain outside the band: show what players built there (saved chunks, loaded-chunk summaries)
+      while keeping the skip of untouched void (no generator sampling for tiles with nothing built; e.g. an
+      index of saved chunks outside the band, read only for tiles that overlap one). Building outside the
+      band is allowed (2026-11-26: the refuse-placement rule was dropped).
+- [ ] Generated chests in structures are always empty (reported 2026-11-26; loot tables not filled?).
 - [ ] Worlds made before 2026-11-25 can show far terrain unshaped where half-generated chunks were saved
       before shaping: reshaping saved protos on load would fix them.
 - [ ] Seam follow-ups: structure pieces across the seam; players a lap apart in
@@ -227,8 +232,6 @@ topology, generation, rendering, UI, commands, networking and persistence.
       creation +16 inward); POI lookup union of X−C, X, X+C.
 - [ ] Maps, compasses (spawn, lodestone, recovery), raids (centre, POI, 96-block active threshold, wave chunk
       readiness), villages, sleeping/bed reach, eye of ender, respawn data all nearest-image.
-- [ ] **Outside-building rule**: player block placement and direct fluid placement outside the band are
-      refused at the target (both bed halves); automation/flow unaffected. *(read OUTSIDE_BUILDING_255.md)*
 - [ ] Spawn geometry bootstrap for new worlds.
 
 ### 3.4b Known issue: Horizon's far terrain (LOD) ignores the ring shape

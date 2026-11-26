@@ -479,6 +479,38 @@ pub fn ring_circumference() -> Option<i32> {
     FAR_RING.read().unwrap().as_ref().map(|ring| ring.circumference)
 }
 
+/// How many interior columns next to a rim the far generator draws as wall: it interpolates density
+/// across noise cells, so the rims' solid reaches about a block into the interior there, where the
+/// chunk generator (block by block) has none. Two, to be safe.
+pub const FAR_BLEED: i32 = 2;
+
+/// Whether every column with `z0 <= z <= z1` is outside the band (void): far terrain skips sampling
+/// those, nearly all of a far view, whose generator columns the ring throws away.
+pub fn far_outside(z0: i32, z1: i32) -> bool {
+    let ring = FAR_RING.read().unwrap();
+    ring.as_ref()
+        .is_some_and(|ring| z1 < ring.shape.min_z || z0 > ring.shape.max_z)
+}
+
+/// The Z to read the far generator at in place of interior column `z` when `z` is within
+/// [`FAR_BLEED`] of a rim's face (`None`: not a ring, or not that close): the first column past the
+/// bleed, on the same side.
+pub fn far_unbled_z(z: i32) -> Option<i32> {
+    let ring = FAR_RING.read().unwrap();
+    let s = &ring.as_ref()?.shape;
+    if s.region(z) != Region::Interior {
+        return None;
+    }
+    let (low, high) = (z - s.min_z - s.thickness, s.max_z - s.thickness - z);
+    if low < FAR_BLEED {
+        Some(s.min_z + s.thickness + FAR_BLEED)
+    } else if high < FAR_BLEED {
+        Some(s.max_z - s.thickness - FAR_BLEED)
+    } else {
+        None
+    }
+}
+
 /// The ring settings the world in `world_root` has or, for a new world, will get from the
 /// config. `None`: not a ring.
 fn world_ring(world_root: &Path) -> Result<Option<RingWorldSettings>, String> {
