@@ -224,7 +224,11 @@ topology, generation, rendering, UI, commands, networking and persistence.
       copy did nothing; `/forceload query` at a copy.
 - [ ] Nether portal on a copy: the way back builds a new portal (x 102) instead of finding the one at x −23,
       125 blocks off (portal POIs are stored; the search doesn't look a period either side). Part 8 below.
-- [ ] Not tested yet: multiplayer near the seam, maps and compasses, raids, wardens.
+- [x] Second round (2026-11-26): fine on a copy: a map (fills, marks the player), a raid (Raid Omen in the
+      copy's village, raiders at x 2-5), an item frame and a leash knot through save/reload, and fast jumps back
+      and forth across the seam and to the +period copy (streaming settles, no log lines, no holes).
+- [ ] Multiplayer near the seam untested: a second local client is refused by the LAN host's online mode
+      (needs a second signed-in account). Lodestone compasses and wardens untested.
 - [ ] Seam follow-ups: structure pieces across the seam; players a lap apart in
       multiplayer see each other (chart per pair); portals, maps, compasses, raids (part 8); skip decoding
       unmoved chunk packets in the chart (perf); upstream proposal for U2.
