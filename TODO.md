@@ -236,10 +236,20 @@ topology, generation, rendering, UI, commands, networking and persistence.
       horizon-ctl without the launcher's sign-in, `--game-dir` the instance, guest with `--player-dir`). Across
       the seam both see each other and each other's blocks. A lap apart they saw nothing of each other or the
       mobs around the other: fixed in the engine's entity tracker (periodic-levels `878260bbd9`).
-- [~] A player teleported by a whole lap kept seeing the entities it already tracked at their old coordinates:
-      it is now made to pair them again (engine `b819ebb44d`); not yet checked with two players.
+- [x] Fourth round (2026-11-26), engine fixes checked in game (dev `40818d72b7`): a mob moved to the players'
+      copy kept its seat only if not teleported (rebasing teleported it, which dismounts: a pig left its
+      minecart); now moved, not teleported. A bee moved there dropped its hive (remembered blocks stayed a period
+      away); home, bed, meeting bell, opened chest, jukeboxes, repellent, hive and flower now move with the mob.
+- [~] A player teleported by a whole lap kept seeing the entities it already tracked at their old coordinates.
+      The re-pair (`b819ebb44d`, `4f266ed6a6`) never fired: the jump was measured against the chart, which the
+      teleport packet had already moved; now the hub keeps the last X (`periodic-levels` HEAD), not yet in a build.
 - [ ] A lodestone compass on the +period copy points a period away (the client gets the raw target and knows no
-      period). Wardens untested. Structures are cut at the seam (starts chosen by raw chunk position).
+      period). Wardens untested.
+- [ ] Structures are cut at the seam: a chunk next to it asks for the starts of chunks past the period by their
+      raw position (1024.. for 0..), which the generator builds as if those existed, so each side places a
+      different structure. Plan: `references` takes starts only from stored chunks, and a seam chunk places the
+      starts across it with its region shifted a period (as decoration does: `ProtoChunk::shift_x_chunks`),
+      plus the beardifier taking those starts' boxes shifted. Needs a placement-only pass in `decorate`.
 - [ ] Seam follow-ups: structure pieces across the seam; portals and lodestone compasses (part 8; maps and
       raids work); skip decoding unmoved chunk packets in the chart (perf); upstream proposal for U2.
 - [ ] Canonical server storage X∈[0,C); fold entities that leave the range at end of each Overworld tick;
