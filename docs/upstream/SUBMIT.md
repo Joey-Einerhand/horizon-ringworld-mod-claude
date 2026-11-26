@@ -29,7 +29,7 @@ fetch the fork's branch before pushing any of them (a partial clone needs
 | 1 | #20415 structure markers | `ringworld/structure-markers` (`122750197d`) | 12 files, +317 −8 | #20410 | open; nothing to change |
 | 2 | #20416 coordinate map | `ringworld/coordinate-map` (`5d68b89575`) | 17 files, +578 −40 vs `9c197a46d6` | #20411 | open; hook move and the maintainer's main merge pushed |
 | 3 | #20417 world warp | `ringworld/world-warp` (`0decf9bb12`) | 38 files, +750 −66 | #20412 | open; merge main, answer review |
-| 4 | **new** periodic levels | `ringworld/periodic-levels` (`992c3aecd5`) | 38 files, +1450 −135 | #20413 (proposal) | to open |
+| 4 | **new** periodic levels | `ringworld/periodic-levels` (`992c3aecd5`) | 37 files, +1428 −111 | #20413 (proposal) | to open |
 | 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`c85601e017`) | 12 files, +166 −5 | none yet | issue + PR to open |
 | 6 | **new** far lattice | `ringworld/far-lattice` (`0062d43105`) | 2 files, +112 −2 | none yet | issue + PR to open |
 
