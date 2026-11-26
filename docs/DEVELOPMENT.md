@@ -102,7 +102,7 @@ ative\source\<sha>`
 
 | What | Where |
 |---|---|
-| Dev engine | `E:\horizon`, branch `ringworld/dev` = `99c973d7c6` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper` + `ringworld/far-lattice`; PR status in `docs/upstream/SUBMIT.md`). On the fork: everything up to dev `75ed4d12e6` and coordinate-map `5d68b89575` (a maintainer's main merge folded in, not yet in dev); periodic-levels `ba2de6ddea`, far-lattice `0062d43105` and dev `99c973d7c6` are local only |
+| Dev engine | `E:\horizon`, branch `ringworld/dev` = `99c973d7c6` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper` + `ringworld/far-lattice`; PR status in `docs/upstream/SUBMIT.md`). Every branch is on the fork (pushed 2026-11-26); coordinate-map `5d68b89575` carries a maintainer's main merge that dev doesn't have yet |
 | Installed | `developer-a417633f4fb3a76b8fac670f98d2661ad061592b664db1f70391a95c783705a8` in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
 | Prebuilt game | `E:\horizon-builds\prebuilt-99c97` (see \"Faster prebuilt builds\" below) |
 | Open issues | none blocking; far-terrain panels, seam structures and new-world far-terrain speed fixed 2026-11-26 (mod `3e9707d`). The engine now fixes the seam requests and the density-step bleed itself (periodic-levels, far-lattice); the mod keeps the void skip |
