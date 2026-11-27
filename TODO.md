@@ -227,7 +227,7 @@ topology, generation, rendering, UI, commands, networking and persistence.
       columns); pressure plates on a copy flickered (scheduled ticks ran at the stored position, now at the
       players' copy: 0 of 80 samples unpowered, was 5); a leash snapped when its mob moved to the players' copy
       (knots and leashed fences now move with it); pistons on a copy pushed no entities; `/loot ... mine` at a
-      copy (not checked in game). Fine: natural mob spawning on a copy, `/fillbiome`, `/place feature|structure`,
+      copy (checked 2026-11-27: the stored diamond ore drops a diamond two copies away). Fine: natural mob spawning on a copy, `/fillbiome`, `/place feature|structure`,
       `/setworldspawn`, item frames moved by a rebase, lodestone compasses binding at a copy.
 - [x] Second round (2026-11-26): fine on a copy: a map (fills, marks the player), a raid (Raid Omen in the
       copy's village, raiders at x 2-5), an item frame and a leash knot through save/reload, and fast jumps back
@@ -240,12 +240,24 @@ topology, generation, rendering, UI, commands, networking and persistence.
       copy kept its seat only if not teleported (rebasing teleported it, which dismounts: a pig left its
       minecart); now moved, not teleported. A bee moved there dropped its hive (remembered blocks stayed a period
       away); home, bed, meeting bell, opened chest, jukeboxes, repellent, hive and flower now move with the mob.
-- [~] A player teleported by a whole lap kept seeing the entities it already tracked at their old coordinates.
+- [x] (checked 2026-11-27) A player teleported by a whole lap kept seeing the entities it already tracked at their old coordinates.
       The re-pair (`b819ebb44d`, `4f266ed6a6`) never fired: the jump was measured against the chart, which the
-      teleport packet had already moved; now the hub keeps the last X (`periodic-levels` HEAD), not yet in a build.
-- [ ] A lodestone compass on the +period copy points a period away (the client gets the raw target and knows no
-      period). Wardens untested.
-- [x] (2026-11-26, engine `50e156ae03` + `/locate` `76a6dc4b78`, dev `62bf78bda2` installed) Structures continue across the seam: seed 7's mineshaft spans x -16..72 with pieces on both sides. Lap-teleport re-pair (`41c92d2db7`) built but NOT yet checked with two players. Was: structures cut at the seam: a chunk next to it asks for the starts of chunks past the period by their
+      teleport packet had already moved; now the hub keeps the last X (`41c92d2db7`).
+- [x] A lodestone compass on the +period copy points a period away (the client gets the raw target and knows no
+      period). Engine `cc858b7f36` + `de3e003ca2`: the needle aims at the target's copy nearest the player
+      (also spawn and recovery compasses); the player's own world in singleplayer is a client that knows no
+      period, so it reads the in-process server's table. Checked 2026-11-27 (dev `59bc547d61`): on the copy the needle
+      points at the copy of the lodestone, as it does at the stored one.
+      Still open: a LAN guest is never told the period (needs a host-to-guest message), so its needles,
+      and anything else client-side that needs the period, still use the stored copy.
+- [ ] Wardens on a copy untested.
+- [x] (probably fixed) Terrain around structures across the seam (engine `3f62286784`): the beardifier of a chunk next to the
+      seam now also takes the starts of its copy a period away, moved back. Not confirmed in game: seed 25
+      (village in the wall, trial chambers in solid rock) generated the same terrain with and without it;
+      seed 97's village (start in chunk 1022, pieces to x 53 at z 89..134) sits on the ground on the copy's
+      side, but runs into the wall too. Of 100 seeds none had a village or outpost crossing the seam well
+      inside the band; a narrower ring config or a unit test with hand-made pieces would settle it.
+- [x] (2026-11-26, engine `50e156ae03` + `/locate` `76a6dc4b78`, dev `62bf78bda2` installed) Structures continue across the seam: seed 7's mineshaft spans x -16..72 with pieces on both sides. Lap-teleport re-pair (`41c92d2db7`) checked 2026-11-27 with two players: after jumps of +1, -1 and +3 laps the guest sees the host and a marker pig at the copy it is in at once, and the host sees the guest's blocks and mobs at their stored copy. Was: structures cut at the seam: a chunk next to it asks for the starts of chunks past the period by their
       raw position (1024.. for 0..), which the generator builds as if those existed, so each side places a
       different structure. Plan: `references` takes starts only from stored chunks, and a seam chunk places the
       starts across it with its region shifted a period (as decoration does: `ProtoChunk::shift_x_chunks`),
