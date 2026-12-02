@@ -204,8 +204,9 @@ mod tests {
                 markers: vec![m.clone()],
             },
         );
+        let group = s.new_id();
         s.groups.push(Group {
-            id: s.new_id(),
+            id: group,
             members: vec![(1, "A".into()), (u128::MAX, "B".into())],
             markers: vec![m],
         });
