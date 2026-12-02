@@ -24,12 +24,43 @@ type Blocks = Arc<OnceLock<Vec<(&'static str, BlockStateId)>>>;
 /// Always wrapped: a new world's window asks for its far terrain before the world knows it is a ring,
 /// and a source left unwrapped then drew the generator's raw rims (stone pillars with grass on top)
 /// for the whole session. The blocks are looked up on first use instead.
-pub fn wrap(source: Arc<dyn LodSource>, registry: &'static BlockRegistry) -> Arc<dyn LodSource> {
-    Arc::new(RingSource {
+pub fn wrap(
+    source: Arc<dyn LodSource>,
+    registry: &'static BlockRegistry,
+    colours: Vec<u32>,
+) -> Arc<dyn LodSource> {
+    let wrapped: Arc<RingSource> = Arc::new(RingSource {
         inner: source,
         registry,
         blocks: Arc::default(),
-    })
+    });
+    register_map_sampler(wrapped.clone(), Arc::new(colours));
+    wrapped
+}
+
+/// The Atlas map samples the ring through the same source: each column's top and its map colour
+/// (water's where water stands over it).
+fn register_map_sampler(source: Arc<RingSource>, colours: Arc<Vec<u32>>) {
+    const WATER: u32 = 0x3D72D9;
+    mod_ringworld::atlas::map::set_sampler(Arc::new(move || {
+        let mut sampler = source.clone().sampler();
+        let colours = colours.clone();
+        Box::new(move |x, z| {
+            let surface = sampler.column(x, z).surface?;
+            let mut rgb = colours.get(surface.state.0 as usize).copied().unwrap_or(0);
+            let mut height = surface.height - 1;
+            if let Some((level, _)) = surface.water
+                && level > surface.height
+            {
+                rgb = WATER;
+                height = level - 1;
+            }
+            if rgb == 0 {
+                rgb = 0x707070;
+            }
+            Some(mod_ringworld::atlas::map::Cell { height: height as i16, rgb })
+        })
+    }));
 }
 
 /// Which way a far column came, for the `RINGWORLD_FAR_DEBUG` tint.

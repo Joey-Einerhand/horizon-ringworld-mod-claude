@@ -5,7 +5,10 @@
 //! game has loaded; this file connects them to the game.
 
 use mod_api::{
-    self, AttachmentCodec, AttachmentError, AttachmentType, BlockEdit, BlockRun, BlockState,
+    self, ClientHost, ClientTickPreEvent, KeyConflictContext, KeyRegistration, RenderFrameEvent,
+    ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, AttachmentCodec, RightClickBlockEvent, RightClickItemEvent, AttachmentError, AttachmentType, BlockEdit, BlockRun, BlockState,
     ChunkLoadEvent, Command, Compound, Config, ConfigKind, ConfigLoadingEvent, ConfigPath,
     ConfigReloadingEvent, CreateSpawnPositionEvent, Flow, Heightmap, Holder, Hooks,
     HostBlockStates, HostSide, LevelLoadEvent, PlayerLoggedInEvent, RegisterCommandsEvent,
@@ -14,13 +17,14 @@ use mod_api::{
     StatePredicate, Tag, Text,
 };
 
+pub mod atlas;
 pub mod generator;
 pub mod ring;
 mod state;
 
 use ring::{RingError, config::RingWorldConfig, persist, settings::RingWorldSettings};
 
-const MOD_ID: &str = "ringworld";
+pub const MOD_ID: &str = "ringworld";
 /// The mod's version, as in `horizon-mod.toml` and `Cargo.toml` (the launcher's rustc sets no
 /// `CARGO_PKG_VERSION`; a test keeps the three equal).
 pub const VERSION: &str = "0.1.0";
@@ -61,6 +65,13 @@ impl Hooks for Mod {
         registrar.register_density_function_type(generator::CEILING, generator::BoundType::CEILING);
         registrar.register_density_function_type(generator::FLOOR, generator::BoundType::FLOOR);
         registrar.register_density_function_type(generator::FADE, generator::BoundType::FADE);
+        atlas::net::register(registrar);
+        registrar.register_key_mapping(
+            KeyRegistration::new(atlas::client::KEY, "key.keyboard.m")
+                .label("key.ringworld.atlas")
+                .category("key.categories.ringworld")
+                .context(KeyConflictContext::InGame),
+        );
     }
 
     /// `config/ringworld.properties`, RingWorld's bootstrap file, written with the defaults when missing.
@@ -138,6 +149,86 @@ impl Hooks for Mod {
 
     fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut ServerStoppedEvent) {
         state::clear_world();
+        atlas::server::clear();
+    }
+
+    // --- The Atlas screen (client) ---
+
+    fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
+        atlas::client::CLIENT.tick(host);
+    }
+
+    /// While the Atlas is open the world isn't drawn behind it.
+    fn render_frame(&self, host: &dyn ClientHost, _: &mut RenderFrameEvent) -> Flow {
+        if host.mod_screen() == Some(MOD_ID) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        let mouse = event.screen.mouse;
+        if atlas::client::is_inventory(event.screen.id) {
+            atlas::client::draw_inventory_button(host, &mut *event.draw, event.screen.rect, mouse);
+        }
+        atlas::client::CLIENT.render(host, &mut *event.draw, mouse);
+    }
+
+    fn screen_mouse_button_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseButtonPressedPreEvent<'_>,
+    ) -> Flow {
+        let at = event.screen.mouse;
+        if atlas::client::is_inventory(event.screen.id)
+            && event.button == 0
+            && atlas::client::inventory_button_hit(event.screen.rect, at)
+        {
+            atlas::client::CLIENT.request_open();
+            return Flow::Cancel;
+        }
+        atlas::client::CLIENT.mouse_pressed(host, at, event.button, event.modifiers)
+    }
+
+    fn screen_mouse_button_released_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseButtonReleasedPreEvent<'_>,
+    ) -> Flow {
+        atlas::client::CLIENT.mouse_released(host, event.screen.mouse, event.button)
+    }
+
+    fn screen_mouse_dragged_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseDraggedPreEvent<'_>,
+    ) -> Flow {
+        atlas::client::CLIENT.mouse_dragged(host, event.screen.mouse, event.button, event.delta)
+    }
+
+    fn screen_mouse_scrolled_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseScrolledPreEvent<'_>,
+    ) -> Flow {
+        atlas::client::CLIENT.mouse_scrolled(host, event.scroll)
+    }
+
+    fn screen_key_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenKeyPressedPreEvent<'_>,
+    ) -> Flow {
+        atlas::client::CLIENT.key_pressed(host, event.key, event.modifiers)
+    }
+
+    fn screen_char_typed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenCharTypedPreEvent<'_>,
+    ) -> Flow {
+        atlas::client::CLIENT.char_typed(host, event.c)
     }
 
     /// A new Overworld chunk of a ring world: queued, its blocks are only safe to change next tick.
@@ -175,6 +266,7 @@ impl Hooks for Mod {
         if !matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
             return;
         }
+        atlas::server::tick(host);
         let state::World::Ring(settings) = state::world() else {
             return;
         };
@@ -272,7 +364,70 @@ impl Hooks for Mod {
         let line = format!("ringworld says hello, {}!", event.name);
         if let Some(player) = host.player(event.player) {
             let _ = player.tell(host, Text::literal(line));
+            atlas::link::login(host, player);
+            // The map starts on its way at once, so it is usually there when the Atlas first opens.
+            atlas::net::INCOMING.lock().unwrap().push(atlas::net::Incoming::Hello(player));
         }
+    }
+
+    /// A book used on a cartography table becomes Atlas Records.
+    fn right_click_block(&self, host: HostSide, event: &mut RightClickBlockEvent<'_>) -> Flow {
+        let HostSide::Server(host) = host else {
+            return Flow::Continue;
+        };
+        let click = event.click;
+        let Some(stack) = click.stack else {
+            return Flow::Continue;
+        };
+        if stack.item().id(&*host) != "minecraft:book" {
+            return Flow::Continue;
+        }
+        let Some(player) = host.player(click.player) else {
+            return Flow::Continue;
+        };
+        let Some(name) = player.name(&*host) else {
+            return Flow::Continue;
+        };
+        let [x, y, z] = click.pos;
+        let table = host.commands()
+            .run_command_with_output(&format!(
+                "execute as {name} at @s if block {x} {y} {z} minecraft:cartography_table"
+            ))
+            .success;
+        if !table {
+            return Flow::Continue;
+        }
+        atlas::records::make(host, player, &name);
+        Flow::Cancel
+    }
+
+    /// Using Atlas Records or an Atlas Link.
+    fn right_click_item(&self, host: HostSide, event: &mut RightClickItemEvent<'_>) -> Flow {
+        let HostSide::Server(host) = host else {
+            return Flow::Continue;
+        };
+        let click = event.click;
+        let item = click.stack.item().id(&*host);
+        let records = item == atlas::records::RECORDS_ITEM;
+        let link = item == atlas::records::LINK_ITEM;
+        if !records && !link {
+            return Flow::Continue;
+        }
+        let Some(player) = host.player(click.player) else {
+            return Flow::Continue;
+        };
+        if records {
+            match atlas::records::custom_long(click.stack, atlas::records::RECORDS_KEY) {
+                Some(id) => atlas::records::use_records(host, player, id),
+                None => {
+                    let _ = player.tell(host, Text::literal("These Atlas Records are blank."));
+                }
+            }
+        } else if let Some(name) = player.name(&*host) {
+            let bound = atlas::records::custom_long(click.stack, atlas::records::LINK_KEY);
+            atlas::link::use_link(host, player, &name, click.hand, bound);
+        }
+        Flow::Cancel
     }
 }
 

@@ -1,0 +1,246 @@
+//! The Atlas on the server: answers hellos, applies marker edits, and samples the map in a
+//! background thread with the far-terrain sampler, sending tiles to the players who asked.
+
+use super::map::{self, Cell, Grid};
+use super::markers::{ATLAS, Atlas, Edit};
+use super::net::{self, Incoming, Markers, RingInfo, WireMarker};
+use super::view::Ring;
+use mod_api::{Holder, PlayerRef, ServerHost};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// Tiles sent to each player a tick.
+const TILES_PER_TICK: usize = 4;
+
+struct ServerMap {
+    ring: Ring,
+    grid: Grid,
+    /// The sampling pass each tile was last sampled in (0: never).
+    sampled: Vec<u64>,
+    /// The latest pass asked for.
+    pass: u64,
+    running: bool,
+    /// When the last pass ended.
+    finished: Option<std::time::Instant>,
+}
+
+static MAP: Mutex<Option<ServerMap>> = Mutex::new(None);
+
+/// Players waiting for tiles: which pass of each tile they have.
+static WAITING: Mutex<Option<HashMap<u128, (PlayerRef, Vec<u64>, u64)>>> = Mutex::new(None);
+
+/// Start a sampling pass (unless one runs): the whole ring, so builds show.
+fn start_pass(ring: Ring, first: i32) -> u64 {
+    let mut guard = MAP.lock().unwrap();
+    if guard.as_ref().is_none_or(|m| m.ring != ring) {
+        let grid = Grid::new(&ring);
+        let tiles = grid.tiles() as usize;
+        *guard = Some(ServerMap {
+            ring,
+            grid,
+            sampled: vec![0; tiles],
+            pass: 0,
+            running: false,
+            finished: None,
+        });
+    }
+    let m = guard.as_mut().unwrap();
+    // A pass running, or one ended under half a minute ago, is fresh enough.
+    if m.running || m.finished.is_some_and(|t| t.elapsed().as_secs() < 30) {
+        return m.pass;
+    }
+    m.pass += 1;
+    m.running = true;
+    let pass = m.pass;
+    let tiles = m.grid.tiles();
+    drop(guard);
+    std::thread::Builder::new()
+        .name("ringworld-atlas-map".into())
+        .spawn(move || {
+            let Some(mut sampler) = map::sampler() else {
+                // Not yet (the world's far terrain starts a little after the first join): the
+                // tick tries again once it is there.
+                if let Some(m) = MAP.lock().unwrap().as_mut() {
+                    m.running = false;
+                    m.pass -= 1;
+                }
+                return;
+            };
+            let start = std::time::Instant::now();
+            // Nearest the asking player first, then outwards both ways.
+            let order = (0..tiles).map(|k| {
+                let step = (k + 1) / 2;
+                let t = if k % 2 == 0 { first + step } else { first - step };
+                t.rem_euclid(tiles)
+            });
+            for tile in order {
+                let cells = map::sample_tile(&ring, tile, &mut sampler);
+                if let Some(m) = MAP.lock().unwrap().as_mut() {
+                    m.grid.set_tile(tile, &cells);
+                    m.sampled[tile as usize] = pass;
+                }
+            }
+            if let Some(m) = MAP.lock().unwrap().as_mut() {
+                m.running = false;
+                m.finished = Some(std::time::Instant::now());
+            }
+            eprintln!(
+                "ringworld atlas: map pass {pass} sampled {tiles} tiles in {:.1} s",
+                start.elapsed().as_secs_f32()
+            );
+        })
+        .expect("atlas map thread");
+    pass
+}
+
+fn send_markers(host: &mut dyn ServerHost, player: PlayerRef, atlas: &Atlas) {
+    let Some(t) = net::TOKENS.get() else { return };
+    let value = Markers {
+        markers: atlas.markers.iter().map(WireMarker::from).collect(),
+    };
+    if let Err(e) = t.markers.send(host, player, &value) {
+        eprintln!("ringworld atlas: markers not sent: {e:?}");
+    }
+}
+
+pub fn atlas_of(host: &mut dyn ServerHost, player: PlayerRef) -> Atlas {
+    ATLAS
+        .get(host, Holder::Player(player.uuid()))
+        .unwrap_or_default()
+}
+
+/// Store a player's atlas and send them their markers.
+pub fn set_atlas(host: &mut dyn ServerHost, player: PlayerRef, atlas: Atlas) {
+    if let Err(e) = ATLAS.set(host, Holder::Player(player.uuid()), atlas.clone()) {
+        eprintln!("ringworld atlas: not saved: {e:?}");
+    }
+    send_markers(host, player, &atlas);
+}
+
+/// Apply `edit` to `player`'s atlas. True when it changed.
+pub fn edit(host: &mut dyn ServerHost, player: PlayerRef, edit: &Edit) -> bool {
+    let mut atlas = atlas_of(host, player);
+    if atlas.apply(edit) {
+        set_atlas(host, player, atlas);
+        true
+    } else {
+        false
+    }
+}
+
+/// The server tick.
+pub fn tick(host: &mut dyn ServerHost) {
+    let incoming = std::mem::take(&mut *net::INCOMING.lock().unwrap());
+    for message in incoming {
+        match message {
+            Incoming::Hello(player) => hello(host, player),
+            Incoming::Edit(player, e) => {
+                if edit(host, player, &e) {
+                    super::link::spread(host, player, &e);
+                }
+            }
+            Incoming::Merge(player, choice) => {
+                let single = crate::state::config().is_ok_and(|c| c.atlas_records_single_use);
+                super::records::merge_chosen(
+                    host,
+                    player,
+                    choice.records,
+                    super::records::Take::from_code(choice.take),
+                    choice.keep_duplicates,
+                    single,
+                );
+            }
+            Incoming::Unlink(player) => super::link::unlink(host, player),
+        }
+    }
+    retry_pass();
+    send_tiles(host);
+}
+
+/// A pass that found no sampler starts again once there is one.
+fn retry_pass() {
+    let ring = {
+        let guard = MAP.lock().unwrap();
+        match guard.as_ref() {
+            Some(m) if !m.running && m.pass == 0 && map::sampler_ready() => m.ring,
+            _ => return,
+        }
+    };
+    start_pass(ring, 0);
+}
+
+fn hello(host: &mut dyn ServerHost, player: PlayerRef) {
+    let Some(t) = net::TOKENS.get() else { return };
+    let Some(ring) = map::server_ring() else {
+        return;
+    };
+    let info = RingInfo {
+        circumference: ring.circumference as i32,
+        min_z: ring.min_z as i32,
+        max_z: ring.max_z as i32,
+        thickness: ring.thickness as i32,
+        wall_top: ring.wall_top as i32,
+    };
+    if let Err(e) = t.ring.send(host, player, &info) {
+        eprintln!("ringworld atlas: ring not sent: {e:?}");
+        return;
+    }
+    let atlas = atlas_of(host, player);
+    send_markers(host, player, &atlas);
+    super::link::send_state(host, player);
+    let x = player.entity().position(&*host).map_or(0.0, |p| p[0]) as f32;
+    let first = ((ring.x_at(ring.angle(x)) as i32) / map::CELL / map::TILE_COLUMNS).max(0);
+    let pass = start_pass(ring, first);
+    let tiles = MAP.lock().unwrap().as_ref().map_or(0, |m| m.grid.tiles()) as usize;
+    // A player keeps what they were sent (at join, at an earlier opening): only newer tiles go.
+    let mut waiting = WAITING.lock().unwrap();
+    let entry = waiting
+        .get_or_insert_with(HashMap::new)
+        .entry(player.uuid())
+        .or_insert_with(|| (player, vec![0; tiles], pass));
+    entry.0 = player;
+    entry.2 = pass;
+    if entry.1.len() != tiles {
+        entry.1 = vec![0; tiles];
+    }
+}
+
+fn send_tiles(host: &mut dyn ServerHost) {
+    let Some(t) = net::TOKENS.get() else { return };
+    let mut waiting = WAITING.lock().unwrap();
+    let Some(waiting) = waiting.as_mut() else {
+        return;
+    };
+    let map = MAP.lock().unwrap();
+    let Some(m) = map.as_ref() else { return };
+    let mut done = Vec::new();
+    for (uuid, (player, have, want)) in waiting.iter_mut() {
+        let mut sent = 0;
+        for tile in 0..have.len() {
+            if sent >= TILES_PER_TICK {
+                break;
+            }
+            let s = m.sampled.get(tile).copied().unwrap_or(0);
+            if s > have[tile] && s >= 1 {
+                let cells: Vec<Cell> = m.grid.tile(tile as i32);
+                if t.tile.send(host, *player, &net::tile_payload(tile as i32, &cells)).is_err() {
+                    done.push(*uuid);
+                    break;
+                }
+                have[tile] = s;
+                sent += 1;
+            }
+        }
+        let _ = want;
+    }
+    for uuid in done {
+        waiting.remove(&uuid);
+    }
+}
+
+pub fn clear() {
+    super::shared::clear();
+    *MAP.lock().unwrap() = None;
+    *WAITING.lock().unwrap() = None;
+    net::INCOMING.lock().unwrap().clear();
+}

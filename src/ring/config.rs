@@ -34,6 +34,8 @@ pub struct RingWorldConfig {
     pub test_view_distance_chunks: i32,
     pub pregenerate_terrain_atlas: bool,
     pub request_ocean_monument: bool,
+    /// Atlas Records are used up when another player merges them.
+    pub atlas_records_single_use: bool,
     /// Horizon-Ringworld only (`enabledForNewWorlds`): make every new world a ring. RingWorld asks on its
     /// Create World screen instead; until that screen exists here, this key is the opt-in. Off by default,
     /// so installing the mod never turns a world into a ring by surprise. Existing worlds are never changed.
@@ -53,6 +55,7 @@ impl Default for RingWorldConfig {
             test_view_distance_chunks: 28,
             pregenerate_terrain_atlas: true,
             request_ocean_monument: false,
+            atlas_records_single_use: false,
             enabled_for_new_worlds: false,
         }
     }
@@ -164,6 +167,7 @@ impl RingWorldConfig {
             test_view_distance_chunks: test_view_distance,
             pregenerate_terrain_atlas: boolean("pregenerateTerrainAtlas", true),
             request_ocean_monument: boolean("requestOceanMonument", false),
+            atlas_records_single_use: boolean("atlasRecordsSingleUse", false),
             enabled_for_new_worlds: boolean("enabledForNewWorlds", false),
         })
     }
@@ -172,7 +176,7 @@ impl RingWorldConfig {
     pub fn to_properties(&self, comment: &str) -> String {
         let s = self.wall_style;
         let g = self.generation;
-        let entries: [(&str, String); 20] = [
+        let entries: [(&str, String); 21] = [
             (
                 "enabledForNewWorlds",
                 self.enabled_for_new_worlds.to_string(),
@@ -204,6 +208,10 @@ impl RingWorldConfig {
             (
                 "requestOceanMonument",
                 self.request_ocean_monument.to_string(),
+            ),
+            (
+                "atlasRecordsSingleUse",
+                self.atlas_records_single_use.to_string(),
             ),
         ];
         let mut out = format!("#{comment}\n");

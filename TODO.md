@@ -38,7 +38,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **SPIKE** = investigate
 | # | Question | Default in this plan |
 |---|---|---|
 | D1 | Atlas data: per atlas item (like vanilla `map_id`) or per player? | Atlas shouldn't be an item. Every player should have an atlas button in their inventory UI, and there should be a keybind to directly open it. The player should be able to craft 'Atlas Recrods' in a cartography table which copies all data from that player's atlas. If a different player 'uses' it, new UI popup with options to merge all the new atlas data into theirs (options to transfer markers or not, etc). There should be an item that 'links' atlasses, crafted with a diamond, which automatically sync atlasses live. |
-| D2 | When does an atlas record exploration? | Always. |
+| D2 | When does an atlas record exploration? | Never needed: the whole ring is revealed at once (reworked 2026-12-02; was "Always"). |
 | D3 | Transmitter recipe "misc item" | **8 diamonds around an Eye of Ender.** |
 | D4 | Can transmitters in Nether/End send to ring receivers? | **Yes**, cross-dimension allowed (config `teleportCrossDimension`). |
 | D5 | Do teleport pads move mobs/items? | **Players only**. Teleport pad discs should be craftable to switch mode from players to mobs or items (exclusive mode per disc, one at a time), but receivers can have any numbers or types of discs |
@@ -472,7 +472,7 @@ Goal: every Overworld biome appears at least once, with a guaranteed minimum are
       in a small carved chamber reachable from the surface by a shaft or stairs.
 - [ ] Persist the receiver registry `ringworld:receivers` (id → pos, biome). Re-place if missing on chunk load
       (it is indestructible, but guard against `/setblock`).
-- [ ] Atlas auto-marker for receivers (§8.4) once discovered.
+- [ ] Atlas auto-marker for receivers (§8.4) once found.
 
 ### 6.3 Behaviour
 - [ ] Right-click receiver (empty hand or any) → spawn a disc linked to it (pops out above the pad); 1 s
@@ -637,41 +637,63 @@ Durations are in-game; frequencies tunable.
 ## 8. Phase 5 — Atlas & telescope
 
 ### 8.1 Personal atlas (not an item — D1, D2)
-- [ ] Every player has one atlas, stored per player (player attachment or `ringworld:atlas/<uuid>` SavedData):
-      discovery bitset at 4×4-block cells (Medium: 4096×64 = 262,144 cells = 32 KiB), marker list, metadata.
-- [ ] Opened from an **Atlas button on the inventory screen** (`screen_init_post` on the inventory screen) and a
+Design: `docs/design/Atlas-wireframe.png` + `docs/design/Atlas-wireframe-documentation.md` (2026-12-02).
+The whole ring is shown at once: nothing is hidden until explored (D2 reworked 2026-12-02).
+Done 2026-12-02 (`src/atlas/`), checked in game with one and two players: the ring drawn as a
+scene of coloured faces (`draw_scene_with_quads`, no engine change), the map sampled on the server
+with the far-terrain sampler (8-block cells, whole ring in about 26 s, sent at join so it is usually
+there at the first opening; saved builds show), markers in a synced-by-payload player attachment,
+Records and Link groups in `horizon-mod-data/ringworld/atlas.json`. As built: Atlas Records are made
+by using a book on a cartography table (the table's own recipes can't take a book without an engine
+change); the Atlas Link's recipe is a diamond and a compass; Records can be single-use with
+`atlasRecordsSingleUse=true`; the band is drawn 2.5 times wider than it is so it reads beside the
+radius; "Add marker" puts a ghost at the player. Not yet: auto structure markers (§8.4) for the
+"structure markers only" merge choice.
+- [x] Every player has one atlas, stored per player (player attachment or `ringworld:atlas/<uuid>` SavedData):
+      their marker list and metadata. No discovery data.
+- [x] Opened from an **Atlas button on the inventory screen** (`screen_init_post` on the inventory screen) and a
       **keybind** (default `M`, rebindable).
-- [ ] Recording: **always**, no item needed — reveal cells within ~64 blocks of the player each second (server-side;
-      colours come from the terrain atlas §3.5).
-- [ ] Sync: delta bitsets to the owner; client renders from local terrain-atlas cache + discovery mask.
-- [ ] **Atlas Records** item (`ringworld:atlas_records`): crafted in a cartography table (e.g. paper + book?),
-      snapshots the crafting player's discovery + markers at that moment (data stored server-side by records id).
-      Another player using it opens a **merge dialog**: merge discovery (always), and checkboxes for markers
-      (all / waypoints only / auto structure markers only / none), conflict handling for duplicate markers.
-      The records item survives (can be handed around) unless config says single-use. Using your own records does nothing.
-- [ ] **Atlas Link** item (`ringworld:atlas_link`, crafted with a diamond + ?): links two (or more) players'
-      atlases so discovery (and optionally markers) sync **live**. Flow: player A uses link → it becomes bound to A;
-      player B uses it → A and B join one link group. Unlink from the atlas screen. Groups persist.
+- [x] Map data: a low-resolution copy of the whole ring with real heights, player-built blocks included
+      (terrain atlas §3.5 for unbuilt land, updated from saved/loaded chunks as players build). Sync to clients
+      in tiles, on open and as tiles change.
+- [x] **Atlas Records** item (`ringworld:atlas_records`): crafted in a cartography table (e.g. paper + book?),
+      snapshots the crafting player's markers at that moment (data stored server-side by records id).
+      Another player using it opens a **merge dialog** with checkboxes for markers (all / waypoints only /
+      auto structure markers only / none), conflict handling for duplicate markers. The records item survives
+      (can be handed around) unless config says single-use. Using your own records does nothing.
+- [x] **Atlas Link** item (`ringworld:atlas_link`, crafted with a diamond + ?): links two (or more) players'
+      atlases so markers sync **live**. Flow: player A uses link → it becomes bound to A; player B uses it → A and
+      B join one link group. Unlink from the atlas screen. Groups persist.
 
-### 8.2 Atlas screen
-- [ ] Full-ring strip (C:W ≈ 64:1) with pan (drag, wraps seamlessly at the seam) and zoom (whole ring → 1 px per
-      block); minimap-style shaded relief from terrain atlas heights; undiscovered = parchment texture.
-- [ ] Player marker + facing, other players (if config allows), current weather overlay toggle, biome name on hover,
-      coordinates readout, "centre on me" button, legend.
-- [ ] Optional ring view: render the ring as an annulus (circle) at high zoom-out for orientation.
+### 8.2 Atlas screen (per the wireframe)
+- [x] World map: a 3D rendering of the ring as seen from space, showing the low-resolution world with real
+      block heights on the inner band (not a flat top-down image), player builds included.
+- [x] Space background with small pixel-art stars far away that move as the ring is rotated about its axis.
+- [x] Drag outside the ring: rotate the ring about its axis (like the earth spins).
+- [x] Drag on the inner band: turn the band around itself (a wheel without spokes, seen from outside).
+- [x] Only one rotation at a time.
+- [x] Zoom: closest shows about 1/5 of the ring zoomed into a corner (as in the wireframe); farthest shows the
+      whole ring.
+- [x] Player: red dot on the inner band at their position, moving live; a small picture of their face (from
+      their skin) with a V-shaped pointer pointing at the dot.
+- [x] Button band along the bottom, full width, semi-translucent white/grey: **Exit** (left), **Add marker**,
+      **Find self** (turns and zooms the view onto the player's dot).
 
-### 8.3 Waypoints & markers
-- [ ] Add marker: right-click on map → dialog: icon (≥ 32 icons: house, farm, mine, portal, danger, star,
-      flag colours, …), colour, label text, optional note. Edit/move/delete; list panel with search/filter.
-- [ ] Marker flags: "show in world" (beam + distance label HUD), "show on compass HUD".
-- [ ] Markers stored in the player's atlas (shared via Atlas Records / Atlas Link). Death marker auto-added (config).
+### 8.3 Waypoints & markers (per the wireframe)
+- [x] Click the inner band: a ghost marker appears there, with a name field above it and, between marker and
+      name, a small read-only field with its x y z side by side; **Place marker** shows in the button band and
+      places it. Name and coordinates stay shown on placed markers.
+- [x] Click a placed marker: its name is editable again and **Remove marker** shows in the button band; it asks
+      for confirmation, and **Yes, remove** removes the marker.
+- [x] Markers are per player, stored in the player's atlas; shared via Atlas Records / Atlas Link (§8.1).
+- [ ] Later (not in the wireframe): icons and colours, "show in world" beam / compass HUD, death marker (config).
 
 ### 8.4 Automatic structure markers
-- [ ] When any cell inside a structure's bounding box (from the structure index §5) becomes discovered —
-      by walking or by telescope — add an auto marker with the structure's icon and hover text
-      ("Desert Pyramid", "Village (Savanna)", …). Auto markers can be hidden but not deleted (toggle per type).
+- [ ] When a player first comes near a structure (from the structure index §5), or surveys it with a telescope,
+      add an auto marker to their atlas with the structure's icon and hover text ("Desert Pyramid",
+      "Village (Savanna)", …). Auto markers can be hidden but not deleted (toggle per type).
 - [ ] Icons per structure type (all from §5 list) + teleport receivers + volcano + biome labels (optional).
-- [ ] Respect "mirage" fake markers (§7.6) — they appear as shimmering and vanish when the real area is mapped.
+- [ ] Respect "mirage" fake markers (§7.6) — they appear as shimmering and vanish once the real area is surveyed.
 
 ### 8.5 Telescope block
 - [ ] `ringworld:telescope` block (brass tube on tripod, rotates to view direction). Recipe e.g. copper ingots +
@@ -682,7 +704,7 @@ Durations are in-game; frequencies tunable.
       since far terrain is not loaded chunks). Line-of-sight: telescope needs open sky above; target must be on
       the visible ring arc (not hidden behind near terrain or rim walls).
 - [ ] Surveying: hold aim on a spot → progress ring fills (time scales with distance and inversely with zoom);
-      reveals a disc of cells in the user's atlas. Weather at the target
+      marks the structures there in the user's atlas (§8.4). Weather at the target
       (fog, sandstorm, deluge, ash) slows or blocks surveying — ties the two systems together.
 - [ ] Discovered structures from telescope surveys get auto markers (§8.4).
 - [ ] Multiplayer: one user per telescope at a time.
@@ -690,7 +712,7 @@ Durations are in-game; frequencies tunable.
 ---
 
 ## 9. Phase 6 — Content, assets & polish
-- [ ] Textures/models: pads (3 states each), disc (per mode), atlas GUI (parchment, frame, inventory button), Atlas Records + Atlas Link items, telescope (block + item),
+- [ ] Textures/models: pads (3 states each), disc (per mode), atlas GUI (star sprites, button band, marker and player-pointer sprites, inventory button), Atlas Records + Atlas Link items, telescope (block + item),
       marker icon sheet (structures, waypoints), ephemeral blocks, weather particles & overlays, sky/aurora textures.
 - [ ] Sounds: pad hum/charge/arrival, telescope creak, each weather kind's ambience, volcano rumble/eruption.
 - [ ] Lang (en_us + nl_nl), advancements (visit all biomes "Full Circle", link first pad, survive each disaster,
@@ -703,12 +725,12 @@ Durations are in-game; frequencies tunable.
 - [ ] Seam/fold logic: < 0.1 ms/tick server overhead on Medium with 50 entities near seam.
 - [ ] Curved render: ≤ 10 % frame cost vs flat at 16 chunks.
 - [ ] Weather: ≤ 0.5 ms/tick server with 30 active cells; far rendering ≤ 1 ms GPU.
-- [ ] Atlas screen: 60 fps panning on full ring; discovery sync ≤ 1 KiB/s per player typical.
+- [ ] Atlas screen: 60 fps panning on full ring; map tile sync ≤ 1 KiB/s per player typical.
 - [ ] Use Horizon's profiling tools (`docs/profiling.md`, `measuring-mod-calls`).
 
 ## 11. Testing strategy
 - Pure Rust unit tests: geometry, mappings, settings codecs/migrations, climate path coverage, weather cell maths,
-  discovery bitsets, marker codecs.
+  map tiles, marker codecs.
 - Game tests (`register_game_tests`): seam crossing, block entities, portals, rims, pads, ephemeral-block cleanup,
   weather debuffs, structure plan validity.
 - Manual checklist per phase (rendering, UI, LAN, dedicated server) — rendering & sync cannot be proven by tests.

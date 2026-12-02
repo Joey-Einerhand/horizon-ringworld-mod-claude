@@ -475,6 +475,20 @@ fn warp_of(geometry: &RingGeometry, camera_y: f64) -> Option<(f32, f32)> {
 }
 
 /// The ring's circumference in blocks, where X wraps; `None`: not a ring.
+/// The ring's circumference, band edges (Z), wall thickness and wall top (exclusive Y), for the
+/// Atlas map.
+pub fn far_ring_measures() -> Option<(i32, i32, i32, i32, i32)> {
+    FAR_RING.read().unwrap().as_ref().map(|ring| {
+        (
+            ring.circumference,
+            ring.shape.min_z,
+            ring.shape.max_z,
+            ring.shape.thickness,
+            ring.shape.wall_top,
+        )
+    })
+}
+
 pub fn ring_circumference() -> Option<i32> {
     FAR_RING.read().unwrap().as_ref().map(|ring| ring.circumference)
 }
