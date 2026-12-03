@@ -125,9 +125,9 @@ ative\source\<sha>`
 
 | What | Where |
 |---|---|
-| Dev engine | `E:\horizon`, branch `ringworld/dev` = `59bc547d61` (the three PR branches + the hook move + `ringworld/periodic-levels` + `ringworld/chunk-shaper` + `ringworld/far-lattice`; PR status in `docs/upstream/SUBMIT.md`). Every branch is on the fork (periodic-levels and dev pushed 2026-11-27; engine worktree `E:\horizon-pl` on periodic-levels for edits while `E:\horizon` builds); coordinate-map `5d68b89575` carries a maintainer's main merge that dev doesn't have yet |
-| Installed | `developer-1aff43b85015efa8a9729216e0f931610d55fcd91c97280b97bd4ab9d8d83da5` (native `native-59bc547-936a44d63ab9`) in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
-| Prebuilt game | `E:\horizon-builds\prebuilt-59bc547` (see \"Faster prebuilt builds\" below) |
+| Dev engine | `E:\horizon`, branch `ringworld/dev` = `85b1acdfa7` (2026-12-03: `59bc547` + `ringworld/chunk-shaper` `4c49240ed8`, which adds `ChunkShaper::keeps_piece`; not pushed). Worktrees: `E:\horizon-pl` periodic-levels, `E:\horizon-cm` coordinate-map, `E:\horizon-cs` chunk-shaper |
+| Installed | `developer-03d1b3d1788f3ce5bcf0643fa7cfbe60467ec00ed77302971e3c067e31639dbb` (native `native-85b1acd-9e6311c46aee`) in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
+| Prebuilt game | `E:\horizon-builds\prebuilt-85b1acd` (see \"Faster prebuilt builds\" below); the patched `prebuilt_game.py` copy lives in the session scratchpad (`prebuilt/`) |
 | Open issues | none blocking; far-terrain panels, seam structures and new-world far-terrain speed fixed 2026-11-26 (mod `3e9707d`). The engine now fixes the seam requests and the density-step bleed itself (periodic-levels, far-lattice); the mod keeps the void skip |
 | Test worlds | `LoopTest` (seed 12345, explored before the seam work) and `SeamTest2` (seed 4242) and `WallTest4` (seed 9090, ready in 11 s; seam and rims checked) and `FlashTest*` (seed 31337, the panel repro) in `ringworld-dev`; screenshots `E:\pr-ready-logs\loop\` |
 

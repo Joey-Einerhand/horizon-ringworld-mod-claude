@@ -11,7 +11,7 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "59bc547d61a92585ed5f6677ce4dc411770dc609"
+horizon = "85b1acdfa7a7a1142c36ebf7c7d0221584deb641"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # The ring's shape in the world generator: a ring world's Overworld final_density, bounded by the
@@ -105,7 +105,8 @@ bindings = [
 
 # The ring's shape in every new chunk before anyone sees it: the generator lays the void outside the
 # band and the rim walls over each chunk as it finishes it (src/ring/rim.rs, `RimSpec::plan_chunk`),
-# so a chunk never shows normal terrain first. The tick pass stays for chunks saved before, spring
+# so a chunk never shows normal terrain first. The same shaper keeps structures off the walls: every
+# new start loses the pieces that would reach into a rim, and a start whose first piece would goes. The tick pass stays for chunks saved before, spring
 # water at the inner faces and the exterior re-clears.
 [[native.mixin]]
 id = "ring-chunk-shaper"

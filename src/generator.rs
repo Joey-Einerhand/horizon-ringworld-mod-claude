@@ -505,6 +505,20 @@ pub fn ring_rims() -> Option<RimSpec> {
     FAR_RING.read().unwrap().as_ref().map(|ring| ring.spec)
 }
 
+/// The Z the ring's interior spans (inclusive, rims outside it) for the world last opened; `None`:
+/// not a ring.
+pub fn ring_interior() -> Option<[i32; 2]> {
+    let ring = FAR_RING.read().unwrap();
+    let s = &ring.as_ref()?.shape;
+    Some([s.min_z + s.thickness, s.max_z - s.thickness])
+}
+
+/// Whether a structure piece spanning `z0..=z1` stays inside `interior` ([`ring_interior`]): the
+/// ring's chunk shaper (`keeps_piece`) drops pieces that would reach into a rim (the walls would cut them).
+pub fn clear_of_rims(interior: [i32; 2], z0: i32, z1: i32) -> bool {
+    z0 >= interior[0] && z1 <= interior[1]
+}
+
 pub fn ring_noise() -> Option<RingNoise> {
     let ring = FAR_RING.read().unwrap();
     ring.as_ref()
@@ -957,6 +971,15 @@ mod tests {
 
 #[cfg(test)]
 mod fade_tests {
+    #[test]
+    fn pieces_reaching_a_rim_are_not_clear() {
+        let inside = [-100, 100];
+        assert!(super::clear_of_rims(inside, -100, 100));
+        assert!(super::clear_of_rims(inside, -20, 30));
+        assert!(!super::clear_of_rims(inside, -101, 0));
+        assert!(!super::clear_of_rims(inside, 90, 101));
+    }
+
     #[test]
     fn the_preliminary_surface_reads_the_pressed_depth() {
         let mut json = serde_json::json!({"type": "minecraft:find_top_surface", "density": {"type": "minecraft:mul",

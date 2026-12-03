@@ -234,8 +234,13 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       of the seam and the walls** (fixes §3's village on the wall), saved with the world. Vanilla
       random placement still runs on top; the planner only guarantees the minimum. Width check for big
       footprints (mansion, monument) on narrow rings.
-- [ ] Random (🎲) structures are also kept off the walls: pieces that would reach into a rim are dropped or
-      the start is moved inward (same fix for seed 97's village).
+- [x] Random (🎲) structures are also kept off the walls: pieces that would reach into a rim are dropped, and a
+      start whose first piece would is dropped whole (engine: `ChunkShaper::keeps_piece` on
+      `ringworld/chunk-shaper`, the generator trims every new start; mod: the ring's shaper refuses pieces
+      outside the interior). Checked on seed 97: mineshaft corridors at the wall faces 0 blocks (78 without
+      the trim), the mineshaft itself still there.
+- [ ] Random mineshafts don't show up in ring worlds made with the options (seed 97: `/locate` finds only
+      the planned one; the same without the trim). Find out why (biome check underground? the void entries?).
 - [x] **✗ never** is enforced for random placement too (the structure set or its biome tags are filtered),
       so e.g. no desert village appears by chance.
 - [ ] **Structure index:** every structure start (planned and random) recorded with type, box and centre —

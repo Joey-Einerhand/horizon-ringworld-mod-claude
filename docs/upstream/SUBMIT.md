@@ -30,7 +30,7 @@ fetch the fork's branch before pushing any of them (a partial clone needs
 | 2 | #20416 coordinate map | `ringworld/coordinate-map` (`5d68b89575`) | 17 files, +578 −40 vs `9c197a46d6` | #20411 | open; hook move and the maintainer's main merge pushed |
 | 3 | #20417 world warp | `ringworld/world-warp` (`0decf9bb12`) | 38 files, +750 −66 | #20412 | open; merge main, answer review |
 | 4 | **new** periodic levels | `ringworld/periodic-levels` (`89198b50fc`) | 44 files, +1605 −129 | #20413 (proposal) | to open |
-| 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`c85601e017`) | 12 files, +166 −5 | none yet | issue + PR to open |
+| 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`4c49240ed8`) | 15 files, +330 −10 | none yet | issue + PR to open |
 | 6 | **new** far lattice | `ringworld/far-lattice` (`0062d43105`) | 2 files, +112 −2 | none yet | issue + PR to open |
 
 Merge order that avoids conflicts: 1, 2, 5, then 3 and 4 in any order; 6 stands alone (it touches only
@@ -252,6 +252,11 @@ each chunk as it finishes it (`ProtoChunk::shape`), before the chunk is lit, sav
 outside the chunk or its height are cut, unknown blocks are skipped, and the block-entity data of a
 replaced block goes.
 
+The shaper also keeps structures out of its shape: `ChunkShaper::keeps_piece(min, max)` (default:
+every piece) is asked for each piece of every new structure start; refused pieces are left out and
+a start whose first piece is refused goes (`structure::start::trim_starts`), so a ring's walls don't
+cut houses in half.
+
 Today a mod can only edit a chunk after it loads, a tick later, by which time players have been sent
 it, so a reshaped chunk shows its generated terrain first. The hook lives in its own module, which
 imports only `std::sync::Arc`, so a mod's mixin copy takes no private imports.
@@ -264,7 +269,7 @@ Fixes #<issue>.
 
 ## Layer
 
-Engine: `horizon-core` (the trait), `horizon-world` (hook, generator field, `ProtoChunk::shape`),
+Engine: `horizon-core` (the trait), `horizon-world` (hook, generator field, `ProtoChunk::shape`, structure start trimming),
 `horizon-client-lib` (`vanillagen` applies it). `horizon-world` gains `horizon-mod-api-macros` and
 `horizon-engine-slots`, as #20415/#20416 also add.
 
@@ -280,7 +285,9 @@ Horizon-only.
 
 `worldgen::generator::mod_terrain::tests::a_chunk_shaper_lays_its_runs_over_the_chunk` (daily, real
 26.3 data): a run of air replaces stone, a gold run lands at its height, a run outside the chunk is
-left out. In game on a ring world with the mod's shaper: 1682 chunks generated in a session, and the
+left out. `worldgen::generator::tests::a_chunk_shaper_keeps_structures_out_of_its_shape` (real
+26.3 data): a shaper refusing pieces past the ancient city's first piece trims the start; refusing
+its first piece drops it. In game on a ring world with the mod's shaper: 1682 chunks generated in a session, and the
 mod's after-load pass (which reshapes any chunk not yet in shape) changed 0 blocks in them, where it
 used to reshape each one after it had been sent.
 

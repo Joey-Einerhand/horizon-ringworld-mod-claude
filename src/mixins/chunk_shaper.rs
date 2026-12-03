@@ -23,6 +23,11 @@ fn ring_chunk_shaper(dimension: &str, seed: i64) -> Option<std::sync::Arc<dyn ho
                 });
             }
         }
+        // Random structures stay off the walls (planned ones sit on the centre line).
+        fn keeps_piece(&self, min: [i32; 3], max: [i32; 3]) -> bool {
+            mod_ringworld::generator::ring_interior()
+                .is_none_or(|inside| mod_ringworld::generator::clear_of_rims(inside, min[2], max[2]))
+        }
     }
     Some(std::sync::Arc::new(RingShaper))
 }
