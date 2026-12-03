@@ -125,7 +125,7 @@ fn clearance(id: &str) -> i32 {
 /// The chunks of a segment's core, nearest its centre first, clear of the seam.
 fn core_chunks(belt: &Belt, s: &Segment) -> Vec<i32> {
     let chunks = belt.circumference / 16;
-    let half = (s.len as f32 * 0.45 / 2.0) as i32 - 8;
+    let half = s.core_half() - 8;
     let centre = s.centre().rem_euclid(belt.circumference);
     let mut out: Vec<i32> = (-(half / 16)..=half / 16).map(|k| (centre / 16 + k).rem_euclid(chunks)).collect();
     out.retain(|c| *c >= SEAM && *c < chunks - SEAM);

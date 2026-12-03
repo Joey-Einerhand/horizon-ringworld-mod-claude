@@ -52,6 +52,32 @@ pub const FADE: &str = "fade";
 pub const FADE_DEPTH: &str = "fade_depth";
 /// The overworld depth entry the depth fade is added to.
 pub const DEPTH: &str = "minecraft:overworld/depth";
+/// The surface height the surface rules test against (`above_preliminary_surface`). Vanilla's spells
+/// out the depth instead of naming it, so it would miss the walls' press and leave pressed ground
+/// bare stone; the ring's names the pressed depth.
+pub const PRELIMINARY: &str = "minecraft:overworld/preliminary_surface_level";
+/// The entries that shape the land from erosion and weirdness; a ring's read the terrain's own copies
+/// of those two ([`crate::belt::Belt::terrain`]).
+pub const TERRAIN_READERS: [&str; 4] = [
+    "minecraft:overworld/offset",
+    "minecraft:overworld/factor",
+    "minecraft:overworld/jaggedness",
+    "minecraft:overworld/ridges_folded",
+];
+/// Every density entry `ring_belt` rewrites, in the order its `packs` lists a data pack's versions.
+pub const BELT_PACKS: [&str; 11] = [
+    crate::belt::DENSITIES[0],
+    crate::belt::DENSITIES[1],
+    crate::belt::DENSITIES[2],
+    crate::belt::DENSITIES[3],
+    crate::belt::DENSITIES[4],
+    DEPTH,
+    PRELIMINARY,
+    TERRAIN_READERS[0],
+    TERRAIN_READERS[1],
+    TERRAIN_READERS[2],
+    TERRAIN_READERS[3],
+];
 /// The vanilla Overworld's noise range and sea level, which the ring's numbers assume.
 const MIN_Y: i32 = -64;
 const HEIGHT: i32 = 384;
@@ -122,6 +148,9 @@ impl Shape {
         if region != Region::Interior || y <= self.fade_base {
             return 0.0;
         }
+        // Far sampling asks above the world's top too; the press stops growing there, so the value
+        // stays inside the range `fade_min` declares (the engine checks it).
+        let y = y.min(MIN_Y + HEIGHT);
         -((y - self.fade_base) as f32 / FADE_BLOCKS_PER_UNIT) * self.fade_weight(z)
     }
 
@@ -617,6 +646,53 @@ pub fn ring_final_density(
     }
 }
 
+/// The id of the terrain's own copy of a climate entry (`minecraft:overworld/erosion` →
+/// `ringworld:terrain/erosion`).
+fn terrain_copy(id: &str) -> String {
+    format!("{}:terrain/{}", crate::MOD_ID, id.rsplit('/').next().unwrap_or(id))
+}
+
+/// Points every reference to a renamed entry in `json` at its new id; returns how many it changed.
+fn rename_refs(json: &mut serde_json::Value, renames: &[(String, String)]) -> usize {
+    match json {
+        serde_json::Value::String(s) => match renames.iter().find(|(from, _)| from == s) {
+            Some((_, to)) => {
+                *s = to.clone();
+                1
+            }
+            None => 0,
+        },
+        serde_json::Value::Object(map) => map.values_mut().map(|v| rename_refs(v, renames)).sum(),
+        serde_json::Value::Array(list) => list.iter_mut().map(|v| rename_refs(v, renames)).sum(),
+        _ => 0,
+    }
+}
+
+/// Replaces each spelled-out overworld depth (`y gradient 1.5 at -64 to -1.5 at 320` plus
+/// `minecraft:overworld/offset`) in `json` by the named entry [`DEPTH`]; returns how many it replaced.
+fn name_depth(json: &mut serde_json::Value) -> usize {
+    let is_depth = |v: &serde_json::Value| {
+        let g = &v["left"];
+        v["type"] == "minecraft:add"
+            && v["right"] == "minecraft:overworld/offset"
+            && g["type"] == "minecraft:gradient"
+            && g["axis"] == "y"
+            && g["from_coordinate"].as_f64() == Some(-64.0)
+            && g["to_coordinate"].as_f64() == Some(320.0)
+            && g["from_value"].as_f64() == Some(1.5)
+            && g["to_value"].as_f64() == Some(-1.5)
+    };
+    if is_depth(json) {
+        *json = serde_json::Value::String(DEPTH.to_owned());
+        return 1;
+    }
+    match json {
+        serde_json::Value::Object(map) => map.values_mut().map(name_depth).sum(),
+        serde_json::Value::Array(list) => list.iter_mut().map(name_depth).sum(),
+        _ => 0,
+    }
+}
+
 /// A density entry as the world sees it: a data pack's, else the game's prepared bundle's.
 fn vanilla_density(resources: &Path, id: &str, pack: Option<&str>) -> Result<serde_json::Value, String> {
     let text = match pack {
@@ -693,6 +769,26 @@ pub fn ring_belt(
         // The walls' press, through the depth both terrain and biomes read.
         let depth = vanilla_density(resources, DEPTH, packs.get(5).and_then(|p| p.as_deref()))?;
         out.push(("densities".to_owned(), DEPTH.to_owned(), Shape::of(&settings).depth_wrap(depth).to_string()));
+        let mut preliminary = vanilla_density(resources, PRELIMINARY, packs.get(6).and_then(|p| p.as_deref()))?;
+        if name_depth(&mut preliminary) > 0 {
+            out.push(("densities".to_owned(), PRELIMINARY.to_owned(), preliminary.to_string()));
+        }
+        // The land's shape reads looser copies of erosion and weirdness.
+        let terrain = belt.terrain();
+        let mut renames = Vec::new();
+        for k in crate::belt::TERRAIN_AXES {
+            let id = crate::belt::DENSITIES[k];
+            let copy = terrain_copy(id);
+            let vanilla = vanilla_density(resources, id, packs.get(k).and_then(|p| p.as_deref()))?;
+            out.push(("densities".to_owned(), copy.clone(), terrain.wrap(k, vanilla).to_string()));
+            renames.push((id.to_owned(), copy));
+        }
+        for (n, id) in TERRAIN_READERS.iter().enumerate() {
+            let mut json = vanilla_density(resources, id, packs.get(7 + n).and_then(|p| p.as_deref()))?;
+            if rename_refs(&mut json, &renames) > 0 {
+                out.push(("densities".to_owned(), id.to_string(), json.to_string()));
+            }
+        }
         {
             let kept = used;
             let stem = serde_json::json!({
@@ -861,6 +957,26 @@ mod tests {
 
 #[cfg(test)]
 mod fade_tests {
+    #[test]
+    fn the_preliminary_surface_reads_the_pressed_depth() {
+        let mut json = serde_json::json!({"type": "minecraft:find_top_surface", "density": {"type": "minecraft:mul",
+            "left": {"type": "minecraft:add", "left": {"type": "minecraft:gradient", "axis": "y",
+                "from_coordinate": -64, "from_value": 1.5, "to_coordinate": 320, "to_value": -1.5},
+                "right": "minecraft:overworld/offset"}, "right": "minecraft:overworld/factor"}});
+        assert_eq!(super::name_depth(&mut json), 1);
+        assert_eq!(json["density"]["left"], super::DEPTH);
+    }
+
+    #[test]
+    fn terrain_readers_point_at_the_terrain_copies() {
+        let renames = vec![("minecraft:overworld/erosion".to_owned(), super::terrain_copy("minecraft:overworld/erosion"))];
+        let mut json = serde_json::json!({"type": "minecraft:spline", "spline": {"coordinate": "minecraft:overworld/erosion",
+            "points": [{"value": {"coordinate": "minecraft:overworld/continents"}}]}});
+        assert_eq!(super::rename_refs(&mut json, &renames), 1);
+        assert_eq!(json["spline"]["coordinate"], "ringworld:terrain/erosion");
+        assert_eq!(json["spline"]["points"][0]["value"]["coordinate"], "minecraft:overworld/continents");
+    }
+
     use super::*;
     use crate::ring::settings::RingWorldGenerationSettings;
 
@@ -890,6 +1006,9 @@ mod fade_tests {
         assert!(s.fade(Region::Interior, face, 200) < -10.0);
         assert_eq!(s.fade(Region::Rim, s.min_z, 200), 0.0);
         assert!(s.fade(Region::Interior, face, 319) >= s.fade_min());
+        // Above the top (far sampling's coarse cells) it stays in range.
+        assert!(s.fade(Region::Interior, face, 400) >= s.fade_min());
+        assert!(s.fade_depth(Region::Interior, face, 400) >= s.fade_min() * FADE_BLOCKS_PER_UNIT / FADE_DEPTH_BLOCKS_PER_UNIT);
     }
 
     #[test]

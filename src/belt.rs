@@ -37,12 +37,25 @@ pub const DENSITIES: [&str; 5] = [
 /// The density node type names (`ringworld:belt`, `ringworld:belt_weight`).
 pub const VALUE: &str = "belt";
 pub const WEIGHT: &str = "belt_weight";
-/// How much of vanilla's noise is mixed in midway between two cores.
-pub const NOISE: f32 = 0.35;
+/// How much of vanilla's noise is mixed in at the border between two segments: there the land is
+/// mostly vanilla's own mix, so biomes run into each other with patches of others in between.
+pub const NOISE: f32 = 0.75;
+/// The most vanilla noise a core keeps (on an axis where its biome's entry has room for it), so the
+/// core's terrain still rolls instead of lying flat.
+const SPREAD_MAX: f32 = 0.35;
+/// The least vanilla noise the terrain's own erosion and weirdness keep in a core
+/// ([`Belt::terrain`]): the biome reads the belt's narrow climate, the land's shape a looser copy, so
+/// a core's ground still has hills and valleys.
+pub const TERRAIN_SPREAD: f32 = 0.45;
+/// The axes the terrain reads its own copy of (erosion, weirdness).
+pub const TERRAIN_AXES: [usize; 2] = [3, 4];
 /// The depth of a valley the surface biome must still win in (unless a cave rides on it).
 const VALLEY: f32 = 0.3;
-/// The share of a segment that is its core.
-const CORE: f32 = 0.45;
+/// The share of a segment that is its core: its biome is certain there (planned structures stand
+/// in it), and from its edge out vanilla's noise grows toward [`NOISE`] at the border.
+const CORE: f32 = 0.3;
+/// The narrowest core half, in blocks.
+const CORE_HALF_MIN: i32 = 40;
 /// Outside the band the climate is pinned here on every axis but continentalness, which only
 /// [`OUTSIDE`]'s entry reaches: no structure stands in the void, so none starts outside the band.
 pub const OUTSIDE_VALUE: f32 = 2.0;
@@ -192,11 +205,33 @@ pub struct Segment {
     pub len: i32,
     /// The climate point of the core.
     pub point: [f32; 5],
+    /// How much of vanilla's noise the core keeps on each axis without leaving its biome's entry
+    /// (the cave's too) or coming near another cave's.
+    pub spread: [f32; 5],
 }
 
 impl Segment {
     pub fn centre(&self) -> i32 {
         self.start + self.len / 2
+    }
+
+    /// Half the core's length, in blocks.
+    pub fn core_half(&self) -> i32 {
+        ((self.len as f32 * CORE / 2.0) as i32).max(CORE_HALF_MIN).min(self.len / 2)
+    }
+
+    /// The climate points the core can reach: its point pushed as far as its spread lets vanilla's
+    /// noise (clamped to -1..1) push it, one axis at a time.
+    fn reach(&self) -> Vec<[f32; 5]> {
+        let mut out = vec![self.point];
+        for k in 0..5 {
+            for v in [-1.0, 1.0] {
+                let mut p = self.point;
+                p[k] = (1.0 - self.spread[k]) * p[k] + self.spread[k] * v;
+                out.push(p);
+            }
+        }
+        out
     }
 }
 
@@ -266,6 +301,7 @@ impl Belt {
                     start: 0,
                     len: 0,
                     point: choose_point(table, &cave_entries, biome, cave),
+                    spread: [0.0; 5],
                 }
             })
             .collect();
@@ -295,6 +331,9 @@ impl Belt {
                 }
                 None => unplaced.push(cave.to_owned()),
             }
+        }
+        for s in &mut planned {
+            s.spread = spread(table, &cave_entries, s);
         }
         // Snake through the temperature bands (sea to inland, then back), then lay the snake out
         // up-and-back so neighbours stay close in climate all the way round, seam included.
@@ -351,28 +390,28 @@ impl Belt {
             .partition_point(|s| (s.start - first).rem_euclid(c) <= pos)
             .saturating_sub(1);
         let seg = &self.segments[i];
-        let local = (pos - (seg.start - first).rem_euclid(c)) as f32 / seg.len.max(1) as f32;
-        let half = CORE / 2.0;
-        // t: how far from this core's edge toward the neighbour's, 0 at the edge, 0.5 at the border
-        // (the neighbour sees 1 - t there, so both sides meet).
-        let (other, t) = if local < 0.5 - half {
-            let prev = &self.segments[(i + n - 1) % n];
-            (prev, 0.5 * (1.0 - local / (0.5 - half)))
-        } else if local > 0.5 + half {
-            let next = &self.segments[(i + 1) % n];
-            (next, 0.5 * (local - 0.5 - half) / (0.5 - half))
-        } else {
-            return (seg.point[axis], 0.0);
-        };
+        let off = pos - (seg.start - first).rem_euclid(c);
+        let half_len = seg.len as f32 / 2.0;
+        let core = seg.core_half() as f32;
+        // From the centre: u blocks; s 0 at the core's edge, 1 at the border.
+        let from_centre = off as f32 + 0.5 - half_len;
+        let s = ((from_centre.abs() - core) / (half_len - core).max(1.0)).clamp(0.0, 1.0);
         let smooth = |u: f32| u * u * (3.0 - 2.0 * u);
-        let value = seg.point[axis] + (other.point[axis] - seg.point[axis]) * smooth(t);
-        (value, NOISE * smooth((2.0 * t).min(1.0)))
+        let other = if from_centre < 0.0 { &self.segments[(i + n - 1) % n] } else { &self.segments[(i + 1) % n] };
+        // Halfway to the neighbour's point at the border, where the neighbour sees the same.
+        let target = seg.point[axis] + (other.point[axis] - seg.point[axis]) * 0.5 * smooth(s);
+        // Vanilla's share: the core's spread, rising to NOISE at the border (the neighbour's spread
+        // fades out the same way, so both sides meet).
+        let spread = seg.spread[axis] + (other.spread[axis] - seg.spread[axis]) * 0.5 * smooth(s);
+        let w = spread + (NOISE - spread) * smooth(s);
+        // The climate is (1 - w)·target + w·vanilla.
+        ((1.0 - w) * target, w)
     }
 
     /// The segment whose core holds block `x`, if one does.
     pub fn core_at(&self, x: i32) -> Option<&Segment> {
         self.segments.iter().find(|s| {
-            let half = (s.len as f32 * CORE / 2.0) as i32;
+            let half = s.core_half();
             (x - s.centre()).rem_euclid(self.circumference) <= half
                 || (s.centre() - x).rem_euclid(self.circumference) <= half
         })
@@ -399,7 +438,8 @@ impl Belt {
         let mut out = Vec::new();
         for s in &self.segments {
             // The biome at the surface, and still in a valley 0.3 deep unless a cave rides there.
-            let ok = nearest(table, &s.point, 0.0) == Some(s.biome.as_str())
+            // The whole core: every point its spread reaches.
+            let ok = s.reach().iter().all(|p| nearest(table, p, 0.0) == Some(s.biome.as_str()))
                 && (s.cave.is_some() || nearest(table, &s.point, VALLEY) == Some(s.biome.as_str()));
             out.push((s.biome.clone(), ok));
             if let Some(cave) = &s.cave {
@@ -407,10 +447,23 @@ impl Belt {
                     .iter()
                     .find(|e| &e.biome == cave)
                     .map_or(0.5, |e| (e.depth[0] + e.depth[1]) / 2.0);
-                out.push((cave.clone(), nearest(table, &s.point, depth) == Some(cave.as_str())));
+                let ok = s.reach().iter().all(|p| nearest(table, p, depth) == Some(cave.as_str()));
+                out.push((cave.clone(), ok));
             }
         }
         out.extend(self.unplaced.iter().map(|c| (c.clone(), false)));
+        out
+    }
+
+    /// The belt the terrain's shape reads: the same, with at least [`TERRAIN_SPREAD`] of vanilla's noise
+    /// on [`TERRAIN_AXES`].
+    pub fn terrain(&self) -> Belt {
+        let mut out = self.clone();
+        for s in &mut out.segments {
+            for k in TERRAIN_AXES {
+                s.spread[k] = s.spread[k].max(TERRAIN_SPREAD);
+            }
+        }
         out
     }
 
@@ -422,7 +475,8 @@ impl Belt {
             "band": self.band,
             "circumference": self.circumference,
             "segments": self.segments.iter().map(|s| {
-                serde_json::json!([s.start, s.len, s.point[0], s.point[1], s.point[2], s.point[3], s.point[4]])
+                serde_json::json!([s.start, s.len, s.point[0], s.point[1], s.point[2], s.point[3], s.point[4],
+                    s.spread[0], s.spread[1], s.spread[2], s.spread[3], s.spread[4]])
             }).collect::<Vec<_>>(),
         })
     }
@@ -440,7 +494,7 @@ impl Belt {
             "type": "minecraft:add",
             "left": {
                 "type": "minecraft:mul",
-                "left": inner,
+                "left": { "type": "minecraft:clamp", "input": inner, "min": -1.0, "max": 1.0 },
                 "right": self.node_json(WEIGHT, axis),
             },
             "right": self.node_json(VALUE, axis),
@@ -457,12 +511,14 @@ impl Belt {
         let mut segments = Vec::new();
         for s in v["segments"].as_array().ok_or("segments must be a list")? {
             let n = |k: usize| s[k].as_f64().ok_or("segment values must be numbers");
+            let spread = |k: usize| s.get(7 + k).and_then(serde_json::Value::as_f64).unwrap_or(0.0) as f32;
             segments.push(Segment {
                 biome: String::new(),
                 cave: None,
                 start: n(0)? as i32,
                 len: n(1)? as i32,
                 point: [n(2)? as f32, n(3)? as f32, n(4)? as f32, n(5)? as f32, n(6)? as f32],
+                spread: std::array::from_fn(spread),
             });
         }
         let band = v["band"].as_array().and_then(|b| {
@@ -470,6 +526,49 @@ impl Belt {
         });
         Ok((Belt { circumference, segments, unplaced: Vec::new(), band }, axis))
     }
+}
+
+/// How much vanilla noise `s`'s core keeps per axis: as much as keeps every point it reaches inside
+/// an entry of its biome (and of its cave), up to [`SPREAD_MAX`], and well clear of other caves.
+fn spread(table: &[Entry], caves: &[&Entry], s: &Segment) -> [f32; 5] {
+    let p = s.point;
+    // Per axis, how far vanilla's noise may move the point and stay inside `e`.
+    let room = |e: &Entry| -> Option<[f32; 5]> {
+        let mut w = [0.0f32; 5];
+        for k in 0..5 {
+            let [lo, hi] = e.ranges[k];
+            if p[k] < lo || p[k] > hi {
+                return None;
+            }
+            // (1 - w)·p + w·v stays in [lo, hi] for every v in -1..1.
+            let up = if p[k] < 1.0 { (hi.min(1.0) - p[k]) / (1.0 - p[k]) } else { 1.0 };
+            let down = if p[k] > -1.0 { (p[k] - lo.max(-1.0)) / (p[k] + 1.0) } else { 1.0 };
+            w[k] = (0.9 * up.min(down)).clamp(0.0, SPREAD_MAX);
+        }
+        Some(w)
+    };
+    let best = |biome: &str, depth_ok: &dyn Fn(&Entry) -> bool| -> Option<[f32; 5]> {
+        table
+            .iter()
+            .filter(|e| e.biome == biome && depth_ok(e))
+            .filter_map(room)
+            .max_by(|a, b| a.iter().sum::<f32>().total_cmp(&b.iter().sum::<f32>()))
+    };
+    let mut w = best(&s.biome, &|e: &Entry| e.surface()).unwrap_or([0.0; 5]);
+    if let Some(cave) = &s.cave {
+        let c = best(cave, &|_: &Entry| true).unwrap_or([0.0; 5]);
+        for k in 0..5 {
+            w[k] = w[k].min(c[k]);
+        }
+    }
+    // Keep the reach well inside the distance to the nearest other cave, so none comes up in valleys.
+    let reach = (0..5).map(|k| (w[k] * (1.0 + p[k].abs())).powi(2)).sum::<f32>().sqrt();
+    let clear = cave_clearance(caves, &p, s.cave.as_deref()).sqrt();
+    if reach > 0.0 && reach > 0.5 * clear {
+        let f = 0.5 * clear / reach;
+        w = w.map(|v| v * f);
+    }
+    w
 }
 
 /// The climate point of a biome's core (with a cave riding on it, inside that cave's entry too).
@@ -554,6 +653,7 @@ impl BeltType {
 impl DensityFunctionType for BeltType {
     fn decode(&self, json: &str) -> Result<Arc<dyn DensityFunction>, String> {
         let (belt, axis) = Belt::decode(json)?;
+        // Values are (1 - w)·point, so between 0 and the points.
         let (lo, hi) = belt.segments.iter().fold((0.0f32, 0.0f32), |(lo, hi), s| {
             (lo.min(s.point[axis]), hi.max(s.point[axis]))
         });
@@ -643,7 +743,9 @@ mod tests {
                 let total: i32 = belt.segments.iter().map(|s| s.len).sum();
                 assert_eq!(total, size);
                 for s in &belt.segments {
-                    assert_eq!(belt.at(0, s.centre()), (s.point[0], 0.0));
+                    let (v, w) = belt.at(0, s.centre());
+                    assert_eq!(w, s.spread[0]);
+                    assert!((v - (1.0 - w) * s.point[0]).abs() < 1e-6);
                     assert_eq!(belt.core_at(s.centre()).map(|c| &c.biome), Some(&s.biome));
                 }
             }
@@ -667,7 +769,6 @@ mod tests {
                     let belt = Belt::plan(&used, &opts, size, seed * 7919 - 3);
                     let audit = belt.audit(&used);
                     let bad: Vec<_> = audit.iter().filter(|(_, ok)| !ok).collect();
-
                     assert!(bad.is_empty(), "{size} {seed}: {bad:?}");
                 }
             }
@@ -766,7 +867,8 @@ mod tests {
         }
         let wrapped = belt.wrap(3, serde_json::json!({"type": "minecraft:cache", "input": "x"}));
         assert_eq!(wrapped["type"], "minecraft:cache");
-        assert_eq!(wrapped["input"]["left"]["left"], "x");
+        assert_eq!(wrapped["input"]["left"]["left"]["type"], "minecraft:clamp");
+        assert_eq!(wrapped["input"]["left"]["left"]["input"], "x");
     }
 
     #[test]

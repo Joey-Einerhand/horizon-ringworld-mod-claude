@@ -30,7 +30,7 @@ fn ring_final_density(world_root: &std::path::Path, resources: &std::path::Path,
         _ => 0,
     };
     let mut packs = Vec::new();
-    for id in mod_ringworld::belt::DENSITIES.into_iter().chain([mod_ringworld::generator::DEPTH]) {
+    for id in mod_ringworld::generator::BELT_PACKS {
         packs.push(
             overrides
                 .entries("densities")

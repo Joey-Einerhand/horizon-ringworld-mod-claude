@@ -204,6 +204,23 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       (older rings keep the old fade); (2) the core's climate point sat 0.05 from Lush Caves' humidity, and
       vanilla picks the nearest entry, so any valley 0.2 deep turned to Lush Caves. Core points now keep
       clear of unwanted caves, and the audit checks each core biome still wins in a valley 0.3 deep.
+- [x] **Fixed (2026-12-03): play-test feedback** on seed `-5956986707286621066`:
+      - *Biomes started and stopped abruptly, cores were flat.* Cores are now 30 % of a segment (at least
+        40 blocks either side of its centre) and keep as much of vanilla's noise as their biome's entry has
+        room for; from the core's edge vanilla's share grows to 0.75 at the border, where the climate is
+        `(1 − w)·belt + w·vanilla`, so neighbours run into each other with patches of other biomes. The
+        terrain reads its own copies of erosion and weirdness (`ringworld:terrain/erosion`, `…/ridges`, at
+        least 0.45 vanilla; `offset`, `factor`, `jaggedness` and `ridges_folded` point at them), so cores
+        get hills and valleys while the biome stays certain (the savanna's flat hill now rolls to the sea).
+      - *Bare stone with ore along the walls* (and round the savanna): the surface rules only run above
+        `preliminary_surface_level`, which spelled out vanilla's depth and missed the walls' press; the
+        ring's names the pressed `minecraft:overworld/depth`, so pressed ground gets its biome's surface.
+      - *No far terrain (LODs):* far sampling asks above the world top, where `ringworld:fade_depth` went
+        past its declared range and the engine's check panicked the far-sampling thread. The press now stops
+        at the top. (Fresh Default worlds were fine before and after.)
+      - *Caves above ground:* no Lush Caves at the surface round seed `-5956986707286621066`'s Jungle stretch
+        any more (1426 surface samples); Dripstone and Sulfur Caves show at ~1 % of surface samples, in
+        ravine floors, as in vanilla.
 - [x] **Biome belt:** drive the climate parameters (temperature, humidity, continentalness, erosion,
       weirdness) as smooth functions of X around the ring (plus variation across the band and noise for natural
       borders), so the path through climate space visits every **✓** biome and avoids the **✗** ones; terrain uses the same
