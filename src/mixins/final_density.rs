@@ -1,5 +1,19 @@
 fn ring_final_density(world_root: &std::path::Path, resources: &std::path::Path, value: (horizon_world::worldgen::overrides::WorldgenOverrides, Vec<String>)) -> (horizon_world::worldgen::overrides::WorldgenOverrides, Vec<String>) {
     let (mut overrides, warnings) = value;
+    // Which world type the world was made with, and the Ringworld options chosen for it (kept in the
+    // Overworld's stem by the options screen), before the mod decides whether it is a ring.
+    let settings = horizon_client::save::world_gen_settings(world_root);
+    let preset = settings
+        .as_ref()
+        .and_then(|s| horizon_client::save::text(s.get("horizon:world_preset")));
+    let options = settings.as_ref().and_then(|s| {
+        horizon_client::save::text(
+            s.get("dimensions")?
+                .get("minecraft:overworld")?
+                .get(mod_ringworld::preset::OPTIONS_KEY),
+        )
+    });
+    mod_ringworld::preset::set_choice(world_root, preset, options);
     let id = mod_ringworld::generator::FINAL_DENSITY;
     let pack = overrides
         .entries("densities")

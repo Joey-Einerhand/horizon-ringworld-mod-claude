@@ -103,13 +103,19 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
 ## 4. NEXT — Ringworld world type and creation options (proposal, 2026-12-03)
 
 ### 4.1 Ringworld as its own world type, selected by default
-- [ ] A `ringworld:ringworld` world preset shipped in the mod's data pack and listed **first** in the
-      `#minecraft:normal` world-preset tag, and **selected** when Create New World opens. Horizon's Create
-      World already reads data-pack presets in that tag's order (`title/create_world.rs`: `custom_preset`,
-      `preset_order`); selecting it on open takes a small mixin or the `world_create` screen hooks.
-- [ ] Choosing Ringworld makes the world a ring; choosing anything else gives a plain vanilla world.
-      `enabledForNewWorlds` in `ringworld.properties` goes away; servers use
-      `level-type=ringworld:ringworld` in `server.properties`.
+- [x] A `ringworld:ringworld` world preset (`data/ringworld/worldgen/world_preset/ringworld.json`, vanilla's
+      Default dimensions) listed **first** in the `#minecraft:normal` world-preset tag and **selected** when
+      Create New World opens (`ring-default-preset` mixin at the head of the title's per-frame request drain:
+      `Title` sits below the game crate). Checked in game 2026-12-03: the screen opens on Ringworld, the
+      button cycles Ringworld → Default → Superflat → Large Biomes → AMPLIFIED → Single Biome, and it opens on
+      Ringworld again on the next visit.
+- [x] Choosing Ringworld makes the world a ring; choosing anything else gives a plain vanilla world (Horizon
+      records the preset as `horizon:world_preset` in `world_gen_settings`; the `ring-final-density` mixin
+      hands it to `src/preset.rs`). Checked in game: a Ringworld world is a 16384 × 256 ring, a Default world
+      is vanilla. `enabledForNewWorlds` is gone.
+- [~] Dedicated servers: `level-type=ringworld:ringworld` in `server.properties` (Horizon's server records no
+      data-pack preset, so the mod reads the key itself). Not yet run: needs a server folder with the EULA
+      accepted.
 - [ ] A **Customize** button beside World Type opens the Ringworld options (§4.2), drawn by the mod over the
       Create World screen (screen hooks on `world_create`, as the atlas draws its own screen). The choices are
       written to the new world's `settings.properties` at creation and are fixed afterwards.

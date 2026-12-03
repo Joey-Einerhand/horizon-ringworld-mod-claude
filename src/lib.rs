@@ -19,6 +19,7 @@ use mod_api::{
 
 pub mod atlas;
 pub mod generator;
+pub mod preset;
 pub mod ring;
 mod state;
 
@@ -458,7 +459,7 @@ fn create_world_settings(host: &mut dyn ServerHost) -> state::World {
         Ok(config) => config,
         Err(error) => return state::World::Failed(format!("config/ringworld.properties: {error}")),
     };
-    if !config.enabled_for_new_worlds {
+    if crate::preset::new_world(None).is_none() {
         return state::World::NotARing;
     }
     let made = (|| -> Result<RingWorldSettings, RingError> {
@@ -514,7 +515,7 @@ fn info_lines() -> Vec<String> {
         }
         state::World::NotARing => vec![
             "RingWorld: this world is not a ring.".to_owned(),
-            "New worlds become rings with enabledForNewWorlds=true in config/ringworld.properties."
+            "New worlds become rings when made with the Ringworld world type."
                 .to_owned(),
         ],
         state::World::Failed(error) => vec![format!(

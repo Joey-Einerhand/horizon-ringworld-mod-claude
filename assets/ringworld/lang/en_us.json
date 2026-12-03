@@ -2,5 +2,6 @@
   "key.categories.ringworld": "RingWorld",
   "key.ringworld.atlas": "Open Atlas",
   "item.ringworld.atlas_records": "Atlas Records",
-  "item.ringworld.atlas_link": "Atlas Link"
+  "item.ringworld.atlas_link": "Atlas Link",
+  "generator.ringworld.ringworld": "Ringworld"
 }

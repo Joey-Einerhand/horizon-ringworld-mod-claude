@@ -518,7 +518,7 @@ fn world_ring(world_root: &Path) -> Result<Option<RingWorldSettings>, String> {
         return Ok(None);
     }
     let config: RingWorldConfig = state::config().map_err(|e| e.to_string())?;
-    if !config.enabled_for_new_worlds {
+    if crate::preset::new_world(Some(world_root)).is_none() {
         return Ok(None);
     }
     config.validate_new_world().map_err(|e| e.to_string())?;

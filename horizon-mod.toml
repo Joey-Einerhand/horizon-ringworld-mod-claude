@@ -29,6 +29,18 @@ bindings = [
 ]
 
 
+# Create New World opens on the Ringworld world type (data/ringworld/worldgen/world_preset/ringworld.json,
+# listed in the minecraft:normal world-preset tag). The title lives below the game crate, so this runs at
+# the head of the title's per-frame request drain and picks the preset once per visit (src/mixins/default_preset.rs).
+[[native.mixin]]
+id = "ring-default-preset"
+target = "horizon_client::game::native_title_request::Game<'_>::drain_native_title_request"
+kind = "HEAD"
+helper = "src/mixins/default_preset.rs"
+bindings = [
+    { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+]
+
 # Far terrain: single player's (and a LAN host's) far-terrain source for the Overworld, wrapped so
 # every column outside the band is empty and every rim column is a wall (src/far_terrain.rs), not the
 # generator's soil, trees and water.
