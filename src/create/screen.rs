@@ -58,6 +58,7 @@ enum Hit {
     Spawn,
     River,
     Reset,
+    Preview,
     /// A biome's or structure's box (or its name).
     Entry(Kind, String),
     /// A group's "set all" box.
@@ -72,6 +73,36 @@ struct Editor {
     tab: Tab,
     /// How far the biome or structure list is scrolled, in GUI pixels.
     scroll: f32,
+    /// The seed preview, when it is open.
+    preview: Option<PreviewView>,
+}
+
+/// How the seed preview is turned, and its faces as last drawn.
+struct PreviewView {
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    /// The pointer when a drag last moved the view.
+    last: Option<[f32; 2]>,
+    drawn: Option<(PreviewKey, Vec<mod_api::SceneTexturedQuad>)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct PreviewKey {
+    view: [f32; 7],
+    version: u64,
+}
+
+impl PreviewView {
+    fn new() -> Self {
+        Self {
+            yaw: crate::atlas::view::START_YAW,
+            pitch: crate::atlas::view::START_PITCH,
+            zoom: 0.0,
+            last: None,
+            drawn: None,
+        }
+    }
 }
 
 static EDITOR: Mutex<Option<Editor>> = Mutex::new(None);
@@ -91,6 +122,7 @@ fn with<R>(host: &dyn ClientHost, f: impl FnOnce(&mut Editor) -> R) -> Option<R>
         dropdown: None,
         tab: Tab::Ring,
         scroll: 0.0,
+        preview: None,
     });
     Some(f(editor))
 }
@@ -185,6 +217,7 @@ impl Layout {
                 v.push((self.row(4), Hit::Spawn));
                 v.push((self.row(5), Hit::River));
                 v.push((self.row(6), Hit::Reset));
+                v.push((self.row(7), Hit::Preview));
             }
             Tab::Biomes | Tab::Structures => {
                 let kind = if tab == Tab::Biomes { Kind::Biome } else { Kind::Structure };
@@ -213,6 +246,17 @@ impl Layout {
     }
 
     /// The spawn biome list, under its button, down to the Done/Cancel band.
+    /// The seed preview's Back button, and the box the ring is drawn in.
+    fn preview_back(&self) -> [f32; 4] {
+        [self.left[0], 6.0, 60.0, ROW]
+    }
+
+    fn preview_area(&self) -> [f32; 4] {
+        let x = self.left[0];
+        let right = self.right[0] + self.right[1];
+        [x, 30.0, right - x, self.h - 36.0 - 30.0 - 4.0]
+    }
+
     fn dropdown(&self, rows: usize) -> ([f32; 4], usize) {
         let b = self.row(4);
         let top = b[1] + ROW;
@@ -596,6 +640,10 @@ fn tooltip(o: &RingOptions, cat: &Catalog, hit: &Hit) -> Vec<String> {
             "Default: OFF".to_owned(),
         ],
         Hit::Reset => vec!["Put every option back to its default.".to_owned()],
+        Hit::Preview => vec![
+            "Draws the ring this seed and these options make, without making the world.".to_owned(),
+            "An empty seed box gets a random seed typed in, so the world matches.".to_owned(),
+        ],
     }
 }
 
@@ -605,6 +653,7 @@ pub fn render(host: &dyn ClientHost, draw: &mut dyn DrawContext, id: &str, rect:
     if id != EDITOR_ID || !open(host) {
         if id != EDITOR_ID {
             *EDITOR.lock().unwrap() = None;
+            super::seed_preview::stop_unfinished();
         }
         return;
     }
@@ -614,7 +663,11 @@ pub fn render(host: &dyn ClientHost, draw: &mut dyn DrawContext, id: &str, rect:
             // Make the options part of the stems from the start, so Done always carries them.
             write(host, &e.opts);
         }
-        draw_editor(draw, &Layout::new(rect), e, mouse);
+        if e.preview.is_some() {
+            draw_preview(draw, &Layout::new(rect), e, mouse);
+        } else {
+            draw_editor(draw, &Layout::new(rect), e, mouse);
+        }
     });
 }
 
@@ -695,8 +748,74 @@ fn draw_ring(draw: &mut dyn DrawContext, l: &Layout, e: &Editor, cat: &Catalog, 
         inside(r6, mouse) && e.dropdown.is_none(),
     );
 
+    let r7 = l.row(7);
+    let _ = draw.widget_button(r7, &Text::literal("Preview seed"), true, inside(r7, mouse) && e.dropdown.is_none());
+
     let guaranteed = cat.biomes.iter().filter(|b| o.effective_biome(b) == Tri::Always).count();
     super::preview::draw(draw, l.right, l.top, l.h - 36.0, o, guaranteed);
+}
+
+/// The seed preview: the ring for the seed box's seed and these options, drawn like the Atlas, with
+/// a progress bar while it is sampled. Asks for a new one whenever the seed or a terrain option
+/// differs from what it shows.
+fn draw_preview(draw: &mut dyn DrawContext, l: &Layout, e: &mut Editor, mouse: [f32; 2]) {
+    use super::seed_preview::{self, Status};
+    let seed = seed_preview::seed();
+    seed_preview::want(seed, &e.opts);
+    let back = l.preview_back();
+    let _ = draw.widget_button(back, &Text::literal("Back"), true, inside(back, mouse));
+    draw.text(&format!("Seed {seed}"), [back[0] + back[2] + 8.0, back[1] + 6.0], WHITE, true);
+    let a = l.preview_area();
+    draw.fill(a, 0xFF101014);
+    frame(draw, a, 0xFF404048);
+    let centre = |draw: &mut dyn DrawContext, text: &str, y: f32, colour: u32| {
+        let tw = draw.text_width(text);
+        draw.text(text, [(a[0] + (a[2] - tw) / 2.0).round(), y], colour, true);
+    };
+    let bar = |draw: &mut dyn DrawContext, f: f32| {
+        let w = (a[2] * 0.6).min(240.0);
+        let r = [(a[0] + (a[2] - w) / 2.0).round(), a[1] + a[3] / 2.0 + 6.0, w, 6.0];
+        draw.fill(r, 0xFF303038);
+        draw.fill([r[0], r[1], r[2] * f.clamp(0.0, 1.0), r[3]], 0xFF7FB238);
+    };
+    let mid = a[1] + a[3] / 2.0 - 10.0;
+    match seed_preview::status() {
+        Status::Idle | Status::Building => {
+            centre(draw, "Putting the generator together...", mid, GREY);
+            bar(draw, 0.0);
+        }
+        Status::Sampling(done, total) => {
+            let f = done as f32 / total.max(1) as f32;
+            centre(draw, &format!("Sampling the ring... {:.0}%", f * 100.0), mid, GREY);
+            bar(draw, f);
+        }
+        Status::Failed(err) => {
+            centre(draw, "No preview:", mid, WARN);
+            centre(draw, &err.chars().take(70).collect::<String>(), mid + 12.0, WARN);
+        }
+        Status::Ready => {
+            let Some(v) = e.preview.as_mut() else { return };
+            let Some((ring, terrain, _)) = seed_preview::ready() else { return };
+            let corners = [a[0] + 1.0, a[1] + 1.0, a[0] + a[2] - 1.0, a[1] + a[3] - 1.0];
+            let focus = crate::atlas::view::focus_for(v.yaw, v.pitch);
+            let cam = crate::atlas::view::camera(&ring, corners, v.yaw, v.pitch, v.zoom, focus, [0.0; 2], [0.0; 2]);
+            let key = PreviewKey {
+                view: [v.yaw, v.pitch, v.zoom, corners[0], corners[1], corners[2], corners[3]],
+                version: seed_preview::version(),
+            };
+            if v.drawn.as_ref().is_none_or(|d| d.0 != key) {
+                let cell = terrain.cell;
+                v.drawn = Some((key, crate::atlas::client::ring_quads(&ring, &cam, 0.0, &terrain, cell)));
+            }
+            crate::atlas::client::draw_quads(draw, &cam, &v.drawn.as_ref().unwrap().1);
+            draw.text(
+                "Drag to turn, scroll to zoom. Structures are not shown.",
+                [a[0] + 4.0, a[1] + a[3] - 11.0],
+                GREY,
+                false,
+            );
+        }
+    }
 }
 
 fn frame(draw: &mut dyn DrawContext, r: [f32; 4], argb: u32) {
@@ -746,6 +865,15 @@ pub fn mouse_pressed(host: &dyn ClientHost, id: &str, rect: [f32; 4], at: [f32; 
     let l = Layout::new(rect);
     let cat = catalog::get();
     let flow = with(host, |e| {
+        if let Some(v) = e.preview.as_mut() {
+            if inside(l.preview_back(), at) {
+                e.preview = None;
+                click(host);
+            } else if inside(l.preview_area(), at) {
+                v.last = Some(at);
+            }
+            return Flow::Cancel;
+        }
         if let Some(scroll) = e.dropdown {
             let entries = dropdown_entries(&e.opts, &cat);
             let (r, visible) = l.dropdown(entries.len());
@@ -802,6 +930,7 @@ pub fn mouse_pressed(host: &dyn ClientHost, id: &str, rect: [f32; 4], at: [f32; 
             }
             Hit::River => e.opts.ring_river = !e.opts.ring_river,
             Hit::Reset => e.opts = RingOptions::default(),
+            Hit::Preview => e.preview = Some(PreviewView::new()),
         }
         click(host);
         write(host, &e.opts);
@@ -819,13 +948,23 @@ pub fn mouse_dragged(host: &dyn ClientHost, id: &str, rect: [f32; 4], at: [f32; 
         return Flow::Continue;
     }
     let l = Layout::new(rect);
-    with(host, |e| match e.drag {
-        Some(s) => {
-            set_slider(&mut e.opts, s, l.slider(s), at[0]);
-            write(host, &e.opts);
-            Flow::Cancel
+    with(host, |e| {
+        if let Some(v) = e.preview.as_mut() {
+            if let Some(last) = v.last {
+                v.yaw = (v.yaw + (at[0] - last[0]) * 0.5).rem_euclid(360.0);
+                v.pitch = (v.pitch + (at[1] - last[1]) * 0.5).clamp(-89.0, 89.0);
+                v.last = Some(at);
+            }
+            return Flow::Cancel;
         }
-        None => Flow::Continue,
+        match e.drag {
+            Some(s) => {
+                set_slider(&mut e.opts, s, l.slider(s), at[0]);
+                write(host, &e.opts);
+                Flow::Cancel
+            }
+            None => Flow::Continue,
+        }
     })
     .unwrap_or(Flow::Continue)
 }
@@ -835,6 +974,10 @@ pub fn mouse_released(host: &dyn ClientHost, id: &str) -> Flow {
         return Flow::Continue;
     }
     with(host, |e| {
+        if let Some(v) = e.preview.as_mut() {
+            v.last = None;
+            return Flow::Cancel;
+        }
         if e.drag.take().is_some() { Flow::Cancel } else { Flow::Continue }
     })
     .unwrap_or(Flow::Continue)
@@ -847,6 +990,10 @@ pub fn mouse_scrolled(host: &dyn ClientHost, id: &str, rect: [f32; 4], scroll: [
     let l = Layout::new(rect);
     let cat = catalog::get();
     with(host, |e| {
+        if let Some(v) = e.preview.as_mut() {
+            v.zoom = (v.zoom + scroll[1] as f32 * 0.08).clamp(0.0, 1.5);
+            return Flow::Cancel;
+        }
         if e.dropdown.is_none() && e.tab != Tab::Ring && scroll[1] != 0.0 {
             let kind = if e.tab == Tab::Biomes { Kind::Biome } else { Kind::Structure };
             let step = (scroll[1] as f32).signum() * ENTRY * 3.0;
@@ -869,7 +1016,9 @@ pub fn key_pressed(host: &dyn ClientHost, id: &str, key: &str) -> Flow {
         return Flow::Continue;
     }
     // Escape closes the open list first; with none open, Horizon's Cancel takes it.
-    with(host, |e| if e.dropdown.take().is_some() { Flow::Cancel } else { Flow::Continue })
+    with(host, |e| {
+        if e.preview.take().is_some() || e.dropdown.take().is_some() { Flow::Cancel } else { Flow::Continue }
+    })
         .unwrap_or(Flow::Continue)
 }
 

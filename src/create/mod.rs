@@ -4,3 +4,4 @@ pub mod catalog;
 pub mod options;
 mod preview;
 pub mod screen;
+pub mod seed_preview;

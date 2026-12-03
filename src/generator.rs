@@ -519,7 +519,24 @@ pub fn clear_of_rims(interior: [i32; 2], z0: i32, z1: i32) -> bool {
     z0 >= interior[0] && z1 <= interior[1]
 }
 
+thread_local! {
+    /// The seed preview's ring, for generators built on its thread (`with_preview_noise`).
+    static PREVIEW_NOISE: std::cell::Cell<Option<RingNoise>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with `ring_noise` answering `noise` on this thread: the seed preview builds its
+/// generator for a ring that isn't the open world's.
+pub fn with_preview_noise<R>(noise: RingNoise, f: impl FnOnce() -> R) -> R {
+    PREVIEW_NOISE.with(|p| p.set(Some(noise)));
+    let out = f();
+    PREVIEW_NOISE.with(|p| p.set(None));
+    out
+}
+
 pub fn ring_noise() -> Option<RingNoise> {
+    if let Some(noise) = PREVIEW_NOISE.with(std::cell::Cell::get) {
+        return Some(noise);
+    }
     let ring = FAR_RING.read().unwrap();
     ring.as_ref()
         .map(|ring| RingNoise::new(ring.geometry, ring.mapping))
@@ -587,6 +604,20 @@ fn world_ring(world_root: &Path) -> Result<Option<RingWorldSettings>, String> {
         return Ok(None);
     };
     let chosen = crate::preset::options_for(&config, options.as_deref());
+    new_ring(&config, &chosen).map(Some)
+}
+
+/// The ring a new world made with `opts` gets (what `world_ring` makes when the world is created):
+/// for the seed preview.
+pub fn settings_for(opts: &crate::create::options::RingOptions) -> Result<RingWorldSettings, String> {
+    let config: RingWorldConfig = state::config().map_err(|e| e.to_string())?;
+    new_ring(&config, opts)
+}
+
+fn new_ring(
+    config: &RingWorldConfig,
+    chosen: &crate::create::options::RingOptions,
+) -> Result<RingWorldSettings, String> {
     crate::ring::report::validate_new_world_layout(
         chosen.width,
         chosen.circumference,
@@ -603,8 +634,26 @@ fn world_ring(world_root: &Path) -> Result<Option<RingWorldSettings>, String> {
         config.wall_style,
         config.generation,
     )
-    .map(Some)
     .map_err(|e| e.to_string())
+}
+
+/// Everything a generator needs to make the ring a new world with `opts` and `seed` would be:
+/// its settings, its noise map and the worldgen overrides (no structures), for the seed preview.
+pub fn preview_entries(
+    resources: &Path,
+    opts: &crate::create::options::RingOptions,
+    seed: i64,
+) -> Result<(RingWorldSettings, RingNoise, Vec<(String, String, String)>), String> {
+    let settings = settings_for(opts)?;
+    let vanilla = vanilla_density(resources, FINAL_DENSITY, None)?;
+    let mut out = vec![(
+        "densities".to_owned(),
+        FINAL_DENSITY.to_owned(),
+        Shape::of(&settings).wrap(vanilla, false).to_string(),
+    )];
+    out.extend(belt_entries(&settings, opts, resources, seed, &[], &[], false)?.out);
+    let noise = RingNoise::new(settings.geometry(), settings.terrain_noise_mapping());
+    Ok((settings, noise, out))
 }
 
 fn has_overworld_chunks(world_root: &Path) -> bool {
@@ -767,6 +816,50 @@ pub fn ring_belt(
             crate::belt::set_current(None);
             return Ok(Vec::new());
         };
+        let built = belt_entries(&settings, &opts, resources, seed, packs, pack_sets, true)?;
+        let plan = built.plan.unwrap_or_default();
+        state::debug::set_belt(format!(
+            "{} segments, {} biomes left out; {} structures planned, {} with nowhere to stand",
+            built.belt.segments.len(),
+            built.left_out,
+            plan.planned.len(),
+            plan.homeless.len()
+        ));
+        crate::planner::set_current(Some(plan));
+        crate::belt::set_current(Some((built.belt, built.used)));
+        Ok(built.out)
+    })();
+    result.unwrap_or_else(|e| {
+        crate::belt::set_current(None);
+        state::debug::set_belt(format!("vanilla climate, failed: {e}"));
+        Vec::new()
+    })
+}
+
+/// What `belt_entries` puts together: the overrides, and the belt and plan behind them.
+pub struct BeltEntries {
+    pub out: Vec<(String, String, String)>,
+    pub belt: crate::belt::Belt,
+    pub used: Vec<crate::belt::Entry>,
+    /// Biomes of the table the belt leaves out.
+    pub left_out: usize,
+    /// The structure plan, when `structures` was asked for.
+    pub plan: Option<crate::planner::Plan>,
+}
+
+/// The ring's climate, depth and terrain overrides for `settings` and `opts` and, with `structures`,
+/// its structure sets: no state of the open world is read or changed, so the seed preview builds
+/// them for a world not made yet.
+pub fn belt_entries(
+    settings: &RingWorldSettings,
+    opts: &crate::create::options::RingOptions,
+    resources: &Path,
+    seed: i64,
+    packs: &[Option<String>],
+    pack_sets: &[(String, String)],
+    structures: bool,
+) -> Result<BeltEntries, String> {
+    {
         let path = resources.join("biome-parameters").join("overworld.json");
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let table = crate::belt::parse_table(&text)?;
@@ -815,6 +908,10 @@ pub fn ring_belt(
             });
             out.push(("dimensions".to_owned(), "minecraft:overworld".to_owned(), stem.to_string()));
         }
+        if !structures {
+            let used = used.to_vec();
+            return Ok(BeltEntries { out, belt, left_out: table.len() - used.len(), used, plan: None });
+        }
         // Structures: a planned start for every always-structure, never-structures out of their sets.
         let structure_biomes = crate::create::catalog::read_structures(resources);
         let plan = crate::planner::plan(&belt, &structure_biomes, &opts, seed);
@@ -839,22 +936,9 @@ pub fn ring_belt(
                 out.push(("structure_sets".to_owned(), id.clone(), filtered));
             }
         }
-        state::debug::set_belt(format!(
-            "{} segments, {} biomes left out; {} structures planned, {} with nowhere to stand",
-            belt.segments.len(),
-            table.len() - used.len(),
-            plan.planned.len(),
-            plan.homeless.len()
-        ));
-        crate::planner::set_current(Some(plan));
-        crate::belt::set_current(Some((belt, used.to_vec())));
-        Ok(out)
-    })();
-    result.unwrap_or_else(|e| {
-        crate::belt::set_current(None);
-        state::debug::set_belt(format!("vanilla climate, failed: {e}"));
-        Vec::new()
-    })
+        let used = used.to_vec();
+        Ok(BeltEntries { out, belt, left_out: table.len() - used.len(), used, plan: Some(plan) })
+    }
 }
 
 #[cfg(test)]

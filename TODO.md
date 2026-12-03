@@ -146,10 +146,21 @@ Every slider has a **mark at its default**, and every option's default is writte
       seen from the side (a circle with its diameter) and the band's cross-section (width, wall height, floor)
       — so nothing has to render the whole ring. Under it: radius, lap time on foot, band area, and a warning
       when the ring is too small for the **✓** biomes (§4.3).
-- [ ] **Seed preview** (button "Preview seed"): the ring for the current seed and options drawn like the 3D
+- [x] **Seed preview** (button "Preview seed"): the ring for the current seed and options drawn like the 3D
       atlas — spinnable, zoomable, biome-coloured, with the walls — sampled from the generator on a background
       thread at coarse cells (no chunks generated), with a progress bar. Regenerates when the seed or an
       option that changes terrain changes.
+      Done (2026-12-03): the Ring tab's **Preview seed** opens the view in the
+      options screen (drag turns, scroll zooms, Back / Escape returns). The game crate's `seed-preview`
+      module (`src/seed_preview_native.rs`) builds an Overworld generator over
+      `generator::preview_entries` (the ring's final_density, climate, depth and terrain overrides for the
+      options; no structures, no data packs) with the ring's noise map set for that thread only
+      (`with_preview_noise`), and worker threads sample `surface_sample` at 16-block cells (coarser past
+      40 000 cells), coloured like the Atlas (`atlas::map::cell_of`) and drawn with the Atlas's faces. The
+      key is the seed plus every option but the structures. An empty seed box gets a random seed typed in,
+      so the world made is the one previewed (a choice of mine: say if it should only preview instead).
+      Checked on seed 97: the generator in a few seconds, the ring in ~20 s; the preview matches the
+      created world's Atlas stretch for stretch; turning, zooming, Back and the empty-seed box work.
 
 Each biome and structure has a **three-way box** that cycles on click: **✓ always** (placed at least once,
 guaranteed), **🎲 by chance** (vanilla generation decides, nothing guaranteed), **✗ never** (left out). The
@@ -239,8 +250,13 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       `ringworld/chunk-shaper`, the generator trims every new start; mod: the ring's shaper refuses pieces
       outside the interior). Checked on seed 97: mineshaft corridors at the wall faces 0 blocks (78 without
       the trim), the mineshaft itself still there.
-- [ ] Random mineshafts don't show up in ring worlds made with the options (seed 97: `/locate` finds only
-      the planned one; the same without the trim). Find out why (biome check underground? the void entries?).
+- [x] ~~Random mineshafts don't show up~~ — they do (seed 97: chest carts of a random one at x≈4365, the
+      planned one is at 224). `/locate` only ever reports the planned start: like vanilla's
+      `findNearestMapStructure` it stops at the first search ring with a hit, counted in each set's own
+      spacing, and the planned set's spacing spans the whole ring, so its start hits at ring 0.
+- [ ] `/locate` for a ✓ structure that also places randomly (mineshaft, ruined portal, …) names the planned
+      start even when a random one is nearer. Vanilla behaviour for overlapping sets; maybe have
+      `/ringworld structures` list the nearest of either (§5.2 structure index).
 - [x] **✗ never** is enforced for random placement too (the structure set or its biome tags are filtered),
       so e.g. no desert village appears by chance.
 - [ ] **Structure index:** every structure start (planned and random) recorded with type, box and centre —

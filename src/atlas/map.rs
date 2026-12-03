@@ -40,6 +40,40 @@ pub fn sampler() -> Option<Sampler> {
     SAMPLER.read().unwrap().as_ref().map(|f| f())
 }
 
+/// A column's map cell: its top block's `MapColor` id and colour (`base`, the game's map colour of
+/// that id), the biome's grass, foliage and water colours, and the water's level when it stands
+/// over the top. Grass and leaves take their biome's colours and water its biome's water colour,
+/// darker the deeper it is, so biomes and oceans tell apart on the map.
+pub fn cell_of(height: i32, map_id: u8, base: u32, tint: (u32, u32, u32), water: Option<i32>) -> Cell {
+    /// `MapColor` ids: grass blocks, plants (leaves and the like), water.
+    const GRASS: u8 = 1;
+    const PLANT: u8 = 7;
+    const WATER: u8 = 12;
+    fn scale(rgb: u32, f: f32) -> u32 {
+        let c = |s: u32| ((((rgb >> s) & 0xFF) as f32 * f).clamp(0.0, 255.0) as u32) << s;
+        c(16) | c(8) | c(0)
+    }
+    let (grass, foliage, water_rgb) = tint;
+    let mut top = height - 1;
+    let mut rgb = match map_id {
+        GRASS => scale(grass, 0.86),
+        PLANT => scale(foliage, 0.8),
+        WATER => water_rgb,
+        _ => base,
+    };
+    if let Some(level) = water
+        && level > height
+    {
+        let depth = (level - height) as f32;
+        rgb = scale(water_rgb, 1.05 - (depth / 40.0).min(1.0) * 0.5);
+        top = level - 1;
+    }
+    if rgb == 0 {
+        rgb = 0x707070;
+    }
+    Cell { height: top as i16, rgb }
+}
+
 /// The band's cells, `columns` along X by `rows` across Z from `min_z`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grid {
@@ -186,6 +220,10 @@ pub struct Terrain {
 }
 
 impl Terrain {
+    /// One grid alone: the seed preview's.
+    pub fn of_grid(grid: Grid) -> Self {
+        Self { cell: grid.cell, grid: Some(grid), levels: Vec::new() }
+    }
     fn lookup(&self, x: f32, z: f32) -> Option<Cell> {
         let min_z = self.grid.as_ref().map(|g| g.min_z)?;
         for (cell, columns, rows, tiles) in &self.levels {

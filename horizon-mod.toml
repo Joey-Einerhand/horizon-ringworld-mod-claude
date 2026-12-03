@@ -41,6 +41,15 @@ bindings = [
     { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
 ]
 
+# The seed preview's generator (src/seed_preview_native.rs): registered from the title's request drain
+# (src/mixins/default_preset.rs), it builds an Overworld generator over the ring's overrides for the
+# options screen's seed and options and samples its surface, no world made.
+[[native.module]]
+id = "seed-preview"
+file = "crates/horizon-client/src/game/world/native_title_request.rs"
+name = "rw_seed_preview"
+source = "src/seed_preview_native.rs"
+
 # Far terrain: single player's (and a LAN host's) far-terrain source for the Overworld, wrapped so
 # every column outside the band is empty and every rim column is a wall (src/far_terrain.rs), not the
 # generator's soil, trees and water.

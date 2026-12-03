@@ -1140,7 +1140,43 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, terrain: &map::Terrain, cell: i32
 }
 
 /// Pixel-art stars on a far sphere, turned with the view so they drift as the ring turns.
-fn draw_stars(draw: &mut dyn DrawContext, cam: &Camera, w: f32, h: f32) {
+/// The ring's faces as the scene's quads, far to near: each scene has a depth of its own, so a
+/// nearer one is drawn over the farther. Each face by its own depth (its middle), so scenes split
+/// far to near even where one column spans several of them. The seed preview draws them too.
+pub(crate) fn ring_quads(
+    ring: &Ring,
+    cam: &Camera,
+    spin: f32,
+    terrain: &map::Terrain,
+    cell: i32,
+) -> Vec<SceneTexturedQuad> {
+    let mut keyed: Vec<(f32, Face)> = faces(ring, cam, spin, terrain, cell)
+        .into_iter()
+        .map(|f| {
+            let m = [0, 1, 2].map(|i| (f.corners[0][i] + f.corners[2][i]) / 2.0);
+            (cam.project(m)[2], f)
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    keyed
+        .into_iter()
+        .map(|(_, f)| SceneTexturedQuad::new(f.sprite, f.corners, f.uv, f.argb))
+        .collect()
+}
+
+/// Draws `ring_quads` in `cam`'s rectangle, a scene per `PER_SCENE` faces.
+pub(crate) fn draw_quads(draw: &mut dyn DrawContext, cam: &Camera, quads: &[SceneTexturedQuad]) {
+    let view = SceneView::new(cam.center, cam.yaw, cam.pitch, cam.scale);
+    let scene = Scene::new(Vec::new());
+    for chunk in quads.chunks(PER_SCENE) {
+        if let Err(e) = draw.draw_scene_with_quads(cam.rect, &scene, view, chunk) {
+            eprintln!("ringworld atlas: ring not drawn: {e:?}");
+            break;
+        }
+    }
+}
+
+pub(crate) fn draw_stars(draw: &mut dyn DrawContext, cam: &Camera, w: f32, h: f32) {
     let mut seed: u32 = 0x9E37_79B9;
     let mut next = || {
         seed ^= seed << 13;
@@ -1219,34 +1255,9 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen
     };
     if s.drawn.as_ref().is_none_or(|d| d.0 != key) {
         let terrain = map::terrain(cell);
-        let faces = faces(&ring, &cam, s.spin, &terrain, cell);
-        // Scenes far to near: each has a depth of its own, so a nearer one is drawn over the
-        // farther. Each face by its own depth (its middle), so scenes split far to near even where
-        // one column spans several of them.
-        let mut keyed: Vec<(f32, Face)> = faces
-            .into_iter()
-            .map(|f| {
-                let m = [0, 1, 2].map(|i| (f.corners[0][i] + f.corners[2][i]) / 2.0);
-                (cam.project(m)[2], f)
-            })
-            .collect();
-        keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let quads: Vec<SceneTexturedQuad> = keyed
-            .into_iter()
-            .map(|(_, f)| SceneTexturedQuad::new(f.sprite, f.corners, f.uv, f.argb))
-            .collect();
-        s.drawn = Some((key, quads));
+        s.drawn = Some((key, ring_quads(&ring, &cam, s.spin, &terrain, cell)));
     }
-    let quads = &s.drawn.as_ref().unwrap().1;
-    let view = SceneView::new(cam.center, cam.yaw, cam.pitch, cam.scale);
-    let scene = Scene::new(Vec::new());
-    let rect = cam.rect;
-    for chunk in quads.chunks(PER_SCENE) {
-        if let Err(e) = draw.draw_scene_with_quads(rect, &scene, view, chunk) {
-            eprintln!("ringworld atlas: ring not drawn: {e:?}");
-            break;
-        }
-    }
+    draw_quads(draw, &cam, &s.drawn.as_ref().unwrap().1);
     // The player first, so markers and their names stay readable over the pointer.
     if SHOW_PLAYER.load(std::sync::atomic::Ordering::Relaxed) {
         draw_player(host, draw, &ring, &cam, s.spin);

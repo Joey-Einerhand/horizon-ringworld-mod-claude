@@ -39,48 +39,32 @@ pub fn wrap(
     wrapped
 }
 
-/// The Atlas map samples the ring through the same source: each column's top and its colour.
-/// Grass and leaves take their biome's grass and foliage colours and water its biome's water
-/// colour, darker the deeper it is, so biomes and oceans tell apart on the map.
+/// The Atlas map samples the ring through the same source: each column's top and its colour
+/// (`atlas::map::cell_of`).
 fn register_map_sampler(source: Arc<RingSource>, map_ids: Arc<Vec<u8>>, tints: Arc<Vec<(u32, u32, u32)>>) {
-    /// `MapColor` ids: grass blocks, plants (leaves and the like), water.
-    const GRASS: u8 = 1;
-    const PLANT: u8 = 7;
-    const WATER: u8 = 12;
-    fn scale(rgb: u32, f: f32) -> u32 {
-        let c = |s: u32| ((((rgb >> s) & 0xFF) as f32 * f).clamp(0.0, 255.0) as u32) << s;
-        c(16) | c(8) | c(0)
-    }
     mod_ringworld::atlas::map::set_sampler(Arc::new(move || {
         let mut sampler = source.clone().sampler();
         let (map_ids, tints) = (map_ids.clone(), tints.clone());
         Box::new(move |x, z| {
             let surface = sampler.column(x, z).surface?;
-            let (grass, foliage, water) = tints
-                .get(surface.biome as usize)
-                .copied()
-                .unwrap_or((0x7FB238, 0x48B518, 0x3F76E4));
-            let id = map_ids.get(surface.state.0 as usize).copied().unwrap_or(0);
-            let mut height = surface.height - 1;
-            let mut rgb = match id {
-                GRASS => scale(grass, 0.86),
-                PLANT => scale(foliage, 0.8),
-                WATER => water,
-                _ => horizon_client::blocks::MAP_COLORS.get(id as usize).copied().unwrap_or(0),
-            };
-            if let Some((level, _)) = surface.water
-                && level > surface.height
-            {
-                let depth = (level - surface.height) as f32;
-                rgb = scale(water, 1.05 - (depth / 40.0).min(1.0) * 0.5);
-                height = level - 1;
-            }
-            if rgb == 0 {
-                rgb = 0x707070;
-            }
-            Some(mod_ringworld::atlas::map::Cell { height: height as i16, rgb })
+            Some(map_cell(&map_ids, &tints, surface.height, surface.state.0 as usize, surface.biome as usize, surface.water.map(|w| w.0)))
         })
     }));
+}
+
+/// A column's Atlas cell from its top block state, biome and water level.
+pub fn map_cell(
+    map_ids: &[u8],
+    tints: &[(u32, u32, u32)],
+    height: i32,
+    state: usize,
+    biome: usize,
+    water: Option<i32>,
+) -> mod_ringworld::atlas::map::Cell {
+    let tint = tints.get(biome).copied().unwrap_or((0x7FB238, 0x48B518, 0x3F76E4));
+    let id = map_ids.get(state).copied().unwrap_or(0);
+    let base = horizon_client::blocks::MAP_COLORS.get(id as usize).copied().unwrap_or(0);
+    mod_ringworld::atlas::map::cell_of(height, id, base, tint, water)
 }
 
 /// Which way a far column came, for the `RINGWORLD_FAR_DEBUG` tint.
