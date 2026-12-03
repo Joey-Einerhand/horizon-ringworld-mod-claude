@@ -139,12 +139,19 @@ pub const SIDE_OFFSET: [f32; 2] = [0.0, 0.24];
 /// The turn the zoomed-in view takes (Find self, Reset view zoomed in): nearly face on, so the
 /// bottom of the wheel sweeps across the screen and rises at both ends.
 pub const ZOOM_YAW: f32 = 8.0;
-/// How much of the circumference the closest zoom fits across the box.
+/// How much of the circumference zoom 1 fits across the box.
 pub const CLOSE_FRACTION: f32 = 1.0 / 3.0;
+/// The deepest zoom: past 1 the view magnifies this much more by `MAX_ZOOM` (a doubling every
+/// quarter), where the Atlas shows the band in finer detail.
+pub const MAX_ZOOM: f32 = 2.0;
+const DEEP: f32 = 16.0;
+/// Zoom past which the first and second finer detail levels show.
+pub const DETAIL_ZOOMS: [f32; 2] = [1.0, 1.5];
 
-/// The view: `zoom` 0 shows the whole ring, 1 about a fifth of it. Zoomed in, the camera centres
+/// The view: `zoom` 0 shows the whole ring, 1 about a third of it, `MAX_ZOOM` 16 times closer. Zoomed in, the camera centres
 /// on the band at angle `focus` (spin included), which doesn't move as the view turns, so turning
-/// pivots steadily about it; `pan` moves the picture by that many GUI pixels.
+/// pivots steadily about it. `pan` moves the view by that many blocks along the screen's axes (so
+/// zooming keeps what was panned to in view), `nudge` the picture by that many GUI pixels.
 pub fn camera(
     ring: &Ring,
     rect: [f32; 4],
@@ -153,6 +160,7 @@ pub fn camera(
     zoom: f32,
     focus: f32,
     pan: [f32; 2],
+    nudge: [f32; 2],
 ) -> Camera {
     let w = (rect[2] - rect[0]).max(1.0);
     let h = (rect[3] - rect[1]).max(1.0);
@@ -177,8 +185,9 @@ pub fn camera(
     let whole = (w / span_x).min(h / span_y) * 0.9;
     // Closest: a third of the circumference across the box.
     let close = w / (ring.circumference * CLOSE_FRACTION);
+    let deep = zoom.clamp(1.0, MAX_ZOOM) - 1.0;
     let t = zoom.clamp(0.0, 1.0);
-    let scale = whole * (close / whole).powf(t);
+    let scale = whole * (close / whole).powf(t) * DEEP.powf(deep);
     let mut cam = Camera {
         center: [0.0; 3],
         yaw,
@@ -191,10 +200,10 @@ pub fn camera(
     let mut center = [at[0] * ease, at[1] * ease, at[2] * ease];
     // The picture moved by `pan` and, zoomed in, off to the side.
     let shift = [
-        pan[0] + SIDE_OFFSET[0] * w * ease,
-        pan[1] + SIDE_OFFSET[1] * h * ease,
+        pan[0] + (nudge[0] + SIDE_OFFSET[0] * w * ease) / scale,
+        pan[1] + (nudge[1] + SIDE_OFFSET[1] * h * ease) / scale,
     ];
-    let d = cam.unrotate([-shift[0] / scale, -shift[1] / scale, 0.0]);
+    let d = cam.unrotate([-shift[0], -shift[1], 0.0]);
     for i in 0..3 {
         center[i] -= d[i];
     }
@@ -256,7 +265,7 @@ mod tests {
     #[test]
     fn the_far_side_faces_the_viewer_and_projects_over_the_near_side() {
         let r = ring();
-        let cam = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 0.0, start_focus(), [0.0; 2]);
+        let cam = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 0.0, start_focus(), [0.0; 2], [0.0; 2]);
         let a = cam.far_angle();
         assert!(cam.inner_faces_viewer(a));
         assert!(!cam.inner_faces_viewer(a + std::f32::consts::PI));
@@ -278,9 +287,9 @@ mod tests {
     #[test]
     fn the_closest_zoom_shows_about_a_third_of_the_ring_across() {
         let r = ring();
-        let cam = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 1.0, start_focus(), [0.0; 2]);
+        let cam = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 1.0, start_focus(), [0.0; 2], [0.0; 2]);
         assert!((cam.scale * r.circumference / 3.0 - 480.0).abs() < 1.0);
-        let whole = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 0.0, start_focus(), [0.0; 2]);
+        let whole = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 0.0, start_focus(), [0.0; 2], [0.0; 2]);
         assert!(whole.scale * 2.0 * r.radius() < 480.0);
     }
 
@@ -289,8 +298,8 @@ mod tests {
         let r = ring();
         let rect = [0.0, 0.0, 480.0, 270.0];
         let f = start_focus();
-        let a = camera(&r, rect, START_YAW, START_PITCH, 0.5, f, [0.0; 2]);
-        let b = camera(&r, rect, START_YAW, START_PITCH, 0.5, f, [30.0, -12.0]);
+        let a = camera(&r, rect, START_YAW, START_PITCH, 0.5, f, [0.0; 2], [0.0; 2]);
+        let b = camera(&r, rect, START_YAW, START_PITCH, 0.5, f, [0.0; 2], [30.0, -12.0]);
         let p = r.polar(f, r.radius(), r.center_z());
         let (pa, pb) = (a.project(p), b.project(p));
         assert!((pb[0] - pa[0] - 30.0).abs() < 0.05 && (pb[1] - pa[1] + 12.0).abs() < 0.05, "{pa:?} {pb:?}");
@@ -302,8 +311,8 @@ mod tests {
         let rect = [0.0, 0.0, 480.0, 270.0];
         let f = start_focus();
         let p = r.polar(f, r.radius(), r.center_z());
-        let a = camera(&r, rect, START_YAW, START_PITCH, 1.0, f, [0.0; 2]).project(p);
-        let b = camera(&r, rect, START_YAW + 20.0, START_PITCH - 10.0, 1.0, f, [0.0; 2]).project(p);
+        let a = camera(&r, rect, START_YAW, START_PITCH, 1.0, f, [0.0; 2], [0.0; 2]).project(p);
+        let b = camera(&r, rect, START_YAW + 20.0, START_PITCH - 10.0, 1.0, f, [0.0; 2], [0.0; 2]).project(p);
         assert!((a[0] - b[0]).abs() < 0.05 && (a[1] - b[1]).abs() < 0.05, "{a:?} {b:?}");
     }
 }

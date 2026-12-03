@@ -151,10 +151,12 @@ pub fn tick(host: &mut dyn ServerHost) {
                 );
             }
             Incoming::Unlink(player) => super::link::unlink(host, player),
+            Incoming::Detail(player, cell, tiles) => detail::ask(player, cell, &tiles),
         }
     }
     retry_pass();
     send_tiles(host);
+    detail::send(host);
 }
 
 /// A pass that found no sampler starts again once there is one.
@@ -242,5 +244,154 @@ pub fn clear() {
     super::shared::clear();
     *MAP.lock().unwrap() = None;
     *WAITING.lock().unwrap() = None;
+    detail::clear();
     net::INCOMING.lock().unwrap().clear();
+}
+
+/// Finer tiles, sampled when a client asks (the part of the ring it looks at closely, or the whole
+/// ring at its LOD Detail setting) in one background thread, kept a while for other players.
+mod detail {
+    use super::super::map::{self, Cell};
+    use super::super::net;
+    use mod_api::{PlayerRef, ServerHost};
+    use std::collections::{HashMap, VecDeque};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// Finer tiles sent a tick, all players together.
+    const SENT_PER_TICK: usize = 8;
+    /// Tiles waiting per player, at most (a client asks for at most this many at once anyway).
+    const QUEUE_PER_PLAYER: usize = 64;
+    /// Tiles kept, and for how long.
+    const CACHE: usize = 1024;
+    const FRESH: Duration = Duration::from_secs(60);
+
+    struct State {
+        /// Bumped when the world closes, so a thread's late tiles are dropped.
+        generation: u64,
+        queue: VecDeque<(PlayerRef, i32, i32)>,
+        cache: Option<HashMap<(i32, i32), (Instant, Arc<Vec<Cell>>)>>,
+        outbox: VecDeque<(PlayerRef, i32, i32, Arc<Vec<Cell>>)>,
+        thread: bool,
+    }
+
+    static STATE: Mutex<State> = Mutex::new(State {
+        generation: 0,
+        queue: VecDeque::new(),
+        cache: None,
+        outbox: VecDeque::new(),
+        thread: false,
+    });
+    static WAKE: Condvar = Condvar::new();
+
+    pub fn ask(player: PlayerRef, cell: i32, tiles: &[i32]) {
+        let Some(ring) = map::server_ring() else { return };
+        if !map::DETAIL_CELLS.contains(&cell) {
+            return;
+        }
+        let (_, _, count) = map::layout(&ring, cell);
+        let mut st = STATE.lock().unwrap();
+        let mut queued = st.queue.iter().filter(|q| q.0.uuid() == player.uuid()).count();
+        for &tile in tiles {
+            if !(0..count).contains(&tile) || queued >= QUEUE_PER_PLAYER {
+                continue;
+            }
+            if let Some((t, cells)) = st.cache.get_or_insert_with(HashMap::new).get(&(cell, tile))
+                && t.elapsed() < FRESH
+            {
+                let cells = cells.clone();
+                st.outbox.push_back((player, cell, tile, cells));
+                continue;
+            }
+            st.queue.push_back((player, cell, tile));
+            queued += 1;
+        }
+        if !st.thread {
+            st.thread = true;
+            std::thread::Builder::new()
+                .name("ringworld-atlas-detail".into())
+                .spawn(work)
+                .expect("atlas detail thread");
+        }
+        WAKE.notify_one();
+    }
+
+    fn work() {
+        let mut sampler: Option<map::Sampler> = None;
+        loop {
+            let (job, generation) = {
+                let mut st = STATE.lock().unwrap();
+                while st.queue.is_empty() {
+                    st = WAKE.wait(st).unwrap();
+                }
+                (st.queue.pop_front().unwrap(), st.generation)
+            };
+            let (player, cell, tile) = job;
+            // Another player may have asked for the same tile meanwhile.
+            let cached = STATE
+                .lock()
+                .unwrap()
+                .cache
+                .get_or_insert_with(HashMap::new)
+                .get(&(cell, tile))
+                .filter(|(t, _)| t.elapsed() < FRESH)
+                .map(|(_, c)| c.clone());
+            let cells = match cached {
+                Some(c) => c,
+                None => {
+                    if sampler.is_none() {
+                        sampler = map::sampler();
+                    }
+                    let (Some(s), Some(ring)) = (sampler.as_mut(), map::server_ring()) else {
+                        // No far terrain yet: the client asks again later.
+                        std::thread::sleep(Duration::from_millis(200));
+                        continue;
+                    };
+                    Arc::new(map::sample_tile_at(&ring, cell, tile, s))
+                }
+            };
+            let mut st = STATE.lock().unwrap();
+            if st.generation != generation {
+                sampler = None;
+                continue;
+            }
+            let cache = st.cache.get_or_insert_with(HashMap::new);
+            if cache.len() >= CACHE {
+                let oldest = cache.iter().min_by_key(|(_, (t, _))| *t).map(|(k, _)| *k);
+                if let Some(k) = oldest {
+                    cache.remove(&k);
+                }
+            }
+            cache.insert((cell, tile), (Instant::now(), cells.clone()));
+            st.outbox.push_back((player, cell, tile, cells));
+        }
+    }
+
+    pub fn send(host: &mut dyn ServerHost) {
+        let Some(t) = net::TOKENS.get() else { return };
+        let out: Vec<_> = {
+            let mut st = STATE.lock().unwrap();
+            let n = st.outbox.len().min(SENT_PER_TICK);
+            st.outbox.drain(..n).collect()
+        };
+        for (player, cell, tile, cells) in out {
+            let value = net::DetailTile {
+                cell: cell as u8,
+                tile,
+                heights: cells.iter().map(|c| c.height).collect(),
+                colours: cells.iter().map(|c| c.rgb as i32).collect(),
+            };
+            if let Err(e) = t.detail_tile.send(host, player, &value) {
+                eprintln!("ringworld atlas: detail tile not sent: {e:?}");
+            }
+        }
+    }
+
+    pub fn clear() {
+        let mut st = STATE.lock().unwrap();
+        st.generation += 1;
+        st.queue.clear();
+        st.cache = None;
+        st.outbox.clear();
+    }
 }

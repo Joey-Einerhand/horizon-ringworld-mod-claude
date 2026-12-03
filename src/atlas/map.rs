@@ -6,7 +6,9 @@
 //! show, the generator elsewhere. Clients get it in tiles (`net`).
 
 use super::view::Ring;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 /// Blocks per map cell along each axis.
 pub const CELL: i32 = 8;
@@ -97,15 +99,26 @@ impl Grid {
     }
 }
 
+/// A grid of `cell`-block cells over the ring: its columns, rows and tiles.
+pub fn layout(ring: &Ring, cell: i32) -> (i32, i32, i32) {
+    let columns = (ring.circumference as i32 / cell).max(1);
+    let rows = ((ring.max_z - ring.min_z + 1.0) as i32 + cell - 1) / cell;
+    (columns, rows, (columns + TILE_COLUMNS - 1) / TILE_COLUMNS)
+}
+
 /// Samples tile `tile` of a ring's grid: each cell's middle column.
 pub fn sample_tile(ring: &Ring, tile: i32, sampler: &mut Sampler) -> Vec<Cell> {
-    let grid_rows = ((ring.max_z - ring.min_z + 1.0) as i32 + CELL - 1) / CELL;
-    let columns = (ring.circumference as i32 / CELL).max(1);
+    sample_tile_at(ring, CELL, tile, sampler)
+}
+
+/// Samples tile `tile` of the ring's `cell`-block grid.
+pub fn sample_tile_at(ring: &Ring, cell: i32, tile: i32, sampler: &mut Sampler) -> Vec<Cell> {
+    let (columns, grid_rows, _) = layout(ring, cell);
     let mut out = Vec::new();
     for i in tile * TILE_COLUMNS..((tile + 1) * TILE_COLUMNS).min(columns) {
         for j in 0..grid_rows {
-            let x = i * CELL + CELL / 2;
-            let z = ring.min_z as i32 + j * CELL + CELL / 2;
+            let x = i * cell + cell / 2;
+            let z = ring.min_z as i32 + j * cell + cell / 2;
             out.push(sampler(x, z).unwrap_or(Cell {
                 height: 64,
                 rgb: 0x7FB238,
@@ -115,16 +128,188 @@ pub fn sample_tile(ring: &Ring, tile: i32, sampler: &mut Sampler) -> Vec<Cell> {
     out
 }
 
-/// What this client knows of the ring: its measures (from the server) and the grid so far.
+/// Bumped whenever what the client knows of the map changes, so the screen redraws.
+static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn changed() {
+    VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn version() -> u64 {
+    VERSION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The finer cell sizes the Atlas can ask for, beyond the grid's `CELL`.
+pub const DETAIL_CELLS: [i32; 3] = [4, 2, 1];
+
+/// A finer grid of the ring, tile by tile as they arrive (only what was asked for).
+struct Detail {
+    cell: i32,
+    columns: i32,
+    rows: i32,
+    tiles: HashMap<i32, (Instant, Arc<Vec<Cell>>)>,
+    /// Asked for and not arrived yet, with when.
+    pending: HashMap<i32, Instant>,
+}
+
+/// What this client knows of the ring: its measures (from the server), the grid so far and the
+/// finer tiles it asked for.
 struct Known {
     ring: Option<Ring>,
     grid: Option<Grid>,
+    details: Vec<Detail>,
+    /// Finer tiles to ask the server for, `(cell, tile)`.
+    asks: Vec<(i32, i32)>,
 }
 
 static KNOWN: Mutex<Known> = Mutex::new(Known {
     ring: None,
     grid: None,
+    details: Vec::new(),
+    asks: Vec::new(),
 });
+
+/// Tiles asked for at once, at most; an answer not come in this long is asked again.
+const MAX_PENDING: usize = 48;
+const PENDING_TIMEOUT: Duration = Duration::from_secs(20);
+/// Finer tiles older than this are asked for again when the screen opens, so builds show.
+const DETAIL_FRESH: Duration = Duration::from_secs(120);
+
+/// The terrain to draw: the finest tiles that arrived at or coarser than the wanted cell, the
+/// grid where none did.
+pub struct Terrain {
+    pub grid: Option<Grid>,
+    /// Finest first: `(cell, columns, rows, tiles)`.
+    levels: Vec<(i32, i32, i32, HashMap<i32, Arc<Vec<Cell>>>)>,
+    /// The finest cell any level here has.
+    pub cell: i32,
+}
+
+impl Terrain {
+    fn lookup(&self, x: f32, z: f32) -> Option<Cell> {
+        let min_z = self.grid.as_ref().map(|g| g.min_z)?;
+        for (cell, columns, rows, tiles) in &self.levels {
+            let i = ((x / *cell as f32).floor() as i32).rem_euclid(*columns);
+            let j = (((z - min_z as f32) / *cell as f32).floor() as i32).clamp(0, rows - 1);
+            if let Some(t) = tiles.get(&(i / TILE_COLUMNS)) {
+                let k = ((i % TILE_COLUMNS) * rows + j) as usize;
+                if let Some(c) = t.get(k) {
+                    return Some(*c);
+                }
+            }
+        }
+        None
+    }
+    pub fn height_at(&self, x: f32, z: f32) -> f32 {
+        match self.lookup(x, z) {
+            Some(c) => c.height as f32,
+            None => self.grid.as_ref().map_or(64.0, |g| g.height_at(x, z) as f32),
+        }
+    }
+    pub fn colour_at(&self, x: f32, z: f32) -> u32 {
+        match self.lookup(x, z) {
+            Some(c) => 0xFF00_0000 | c.rgb,
+            None => self.grid.as_ref().map_or(0xFF7FB238, |g| g.colour_at(x, z)),
+        }
+    }
+}
+
+/// The terrain down to `cell` blocks a cell (finer tiles where they arrived).
+pub fn terrain(cell: i32) -> Terrain {
+    let known = KNOWN.lock().unwrap();
+    let mut levels: Vec<_> = known
+        .details
+        .iter()
+        .filter(|d| d.cell >= cell && d.cell < CELL)
+        .map(|d| {
+            let tiles: HashMap<i32, Arc<Vec<Cell>>> =
+                d.tiles.iter().map(|(k, (_, t))| (*k, t.clone())).collect();
+            (d.cell, d.columns, d.rows, tiles)
+        })
+        .collect();
+    levels.sort_by_key(|l| l.0);
+    let finest = levels.iter().find(|l| !l.3.is_empty()).map_or(CELL, |l| l.0);
+    Terrain {
+        grid: known.grid.clone(),
+        levels,
+        cell: finest,
+    }
+}
+
+/// Ask for `cell`-block tiles `tiles` (most wanted first) that haven't come and aren't on their
+/// way, up to the limit of tiles asked for at once.
+pub fn want(cell: i32, tiles: &[i32]) {
+    if cell >= CELL {
+        return;
+    }
+    let mut known = KNOWN.lock().unwrap();
+    let Some(ring) = known.ring else { return };
+    let now = Instant::now();
+    let pending: usize = known
+        .details
+        .iter_mut()
+        .map(|d| {
+            d.pending.retain(|_, t| now.duration_since(*t) < PENDING_TIMEOUT);
+            d.pending.len()
+        })
+        .sum();
+    let mut room = MAX_PENDING.saturating_sub(pending);
+    if room == 0 {
+        return;
+    }
+    let k = match known.details.iter().position(|d| d.cell == cell) {
+        Some(k) => k,
+        None => {
+            let (columns, rows, _) = layout(&ring, cell);
+            known.details.push(Detail {
+                cell,
+                columns,
+                rows,
+                tiles: HashMap::new(),
+                pending: HashMap::new(),
+            });
+            known.details.len() - 1
+        }
+    };
+    let mut asks = Vec::new();
+    let d = &mut known.details[k];
+    for &t in tiles {
+        if room == 0 {
+            break;
+        }
+        if d.tiles.contains_key(&t) || d.pending.contains_key(&t) {
+            continue;
+        }
+        d.pending.insert(t, now);
+        asks.push((cell, t));
+        room -= 1;
+    }
+    known.asks.extend(asks);
+}
+
+/// The finer tiles to ask the server for now.
+pub fn take_asks() -> Vec<(i32, i32)> {
+    std::mem::take(&mut KNOWN.lock().unwrap().asks)
+}
+
+/// A finer tile arrived.
+pub fn receive_detail(cell: i32, tile: i32, cells: Vec<Cell>) {
+    let mut known = KNOWN.lock().unwrap();
+    if let Some(d) = known.details.iter_mut().find(|d| d.cell == cell) {
+        d.pending.remove(&tile);
+        d.tiles.insert(tile, (Instant::now(), Arc::new(cells)));
+    }
+    changed();
+}
+
+/// The screen opened: forget finer tiles old enough that the ground may have changed.
+pub fn refresh_details() {
+    let now = Instant::now();
+    for d in KNOWN.lock().unwrap().details.iter_mut() {
+        d.tiles.retain(|_, (t, _)| now.duration_since(*t) < DETAIL_FRESH);
+    }
+    changed();
+}
 
 pub fn ring() -> Option<Ring> {
     KNOWN.lock().unwrap().ring
@@ -139,8 +324,11 @@ pub fn set_ring(ring: Option<Ring>) {
     let mut known = KNOWN.lock().unwrap();
     if known.ring != ring {
         known.grid = ring.as_ref().map(Grid::new);
+        known.details.clear();
+        known.asks.clear();
     }
     known.ring = ring;
+    changed();
 }
 
 /// A tile arrived.
@@ -148,6 +336,7 @@ pub fn receive_tile(tile: i32, cells: &[Cell]) {
     if let Some(grid) = KNOWN.lock().unwrap().grid.as_mut() {
         grid.set_tile(tile, cells);
     }
+    changed();
 }
 
 /// Tiles not yet arrived.
@@ -166,6 +355,8 @@ pub fn clear() {
     let mut known = KNOWN.lock().unwrap();
     known.ring = None;
     known.grid = None;
+    known.details.clear();
+    known.asks.clear();
 }
 
 /// The ring's measures as the server knows them (its generator's ring).

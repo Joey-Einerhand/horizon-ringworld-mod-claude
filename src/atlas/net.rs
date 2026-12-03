@@ -29,6 +29,21 @@ pub struct Tile {
     pub colours: Vec<i32>,
 }
 
+/// Finer tiles a client wants: `cell` blocks a cell (one of `map::DETAIL_CELLS`).
+#[derive(PayloadCodec, Clone, Debug)]
+pub struct DetailRequest {
+    pub cell: u8,
+    pub tiles: Vec<i32>,
+}
+
+#[derive(PayloadCodec, Clone, Debug)]
+pub struct DetailTile {
+    pub cell: u8,
+    pub tile: i32,
+    pub heights: Vec<i16>,
+    pub colours: Vec<i32>,
+}
+
 #[derive(PayloadCodec, Clone, Debug, PartialEq, Eq)]
 pub struct WireMarker {
     pub id: i64,
@@ -111,6 +126,8 @@ pub struct Tokens {
     pub merge: ToServer<MergeChoice>,
     pub link_state: ToClient<LinkState>,
     pub unlink: ToServer<Unlink>,
+    pub detail_request: ToServer<DetailRequest>,
+    pub detail_tile: ToClient<DetailTile>,
 }
 
 pub static TOKENS: OnceLock<Tokens> = OnceLock::new();
@@ -121,6 +138,7 @@ pub enum Incoming {
     Edit(PlayerRef, Edit),
     Merge(PlayerRef, MergeChoice),
     Unlink(PlayerRef),
+    Detail(PlayerRef, i32, Vec<i32>),
 }
 
 pub static INCOMING: Mutex<Vec<Incoming>> = Mutex::new(Vec::new());
@@ -192,6 +210,27 @@ pub fn register(registrar: &mut dyn Registrar) {
         INCOMING.lock().unwrap().push(Incoming::Unlink(player));
         Ok(())
     });
+    let detail_request = view.play_to_server_typed::<DetailRequest>(id("atlas_detail_request"), |v, cx| {
+        let player = cx.player().map_err(|e| format!("{e:?}"))?;
+        INCOMING
+            .lock()
+            .unwrap()
+            .push(Incoming::Detail(player, v.cell as i32, v.tiles.clone()));
+        Ok(())
+    });
+    let detail_tile = view.play_to_client_typed::<DetailTile>(id("atlas_detail_tile"), |v, _| {
+        let cells: Vec<Cell> = v
+            .heights
+            .iter()
+            .zip(&v.colours)
+            .map(|(h, c)| Cell {
+                height: *h,
+                rgb: *c as u32 & 0xFF_FFFF,
+            })
+            .collect();
+        map::receive_detail(v.cell as i32, v.tile, cells);
+        Ok(())
+    });
     let _ = TOKENS.set(Tokens {
         hello,
         edit,
@@ -202,6 +241,8 @@ pub fn register(registrar: &mut dyn Registrar) {
         merge,
         link_state,
         unlink,
+        detail_request,
+        detail_tile,
     });
 }
 
@@ -232,6 +273,15 @@ pub fn flush(host: &mut dyn ClientHost) {
         };
         if let Err(e) = sent {
             eprintln!("ringworld atlas: request not sent: {e:?}");
+        }
+    }
+    let asks = map::take_asks();
+    for cell in map::DETAIL_CELLS {
+        let tiles: Vec<i32> = asks.iter().filter(|a| a.0 == cell).map(|a| a.1).collect();
+        if !tiles.is_empty()
+            && let Err(e) = t.detail_request.send(host, &DetailRequest { cell: cell as u8, tiles })
+        {
+            eprintln!("ringworld atlas: detail request not sent: {e:?}");
         }
     }
     for edit in markers::take_outgoing() {

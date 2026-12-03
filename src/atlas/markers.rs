@@ -175,7 +175,8 @@ fn new_id() -> i64 {
     t.wrapping_add(c.next)
 }
 
-pub fn client_place(pos: [i32; 3], name: &str) {
+/// A new marker of the player's at `pos`; its id.
+pub fn client_place(pos: [i32; 3], name: &str) -> i64 {
     let id = new_id();
     client_edit(Edit::Put(Marker {
         id,
@@ -183,6 +184,7 @@ pub fn client_place(pos: [i32; 3], name: &str) {
         pos,
         auto: false,
     }));
+    id
 }
 
 pub fn client_rename(id: i64, name: &str) {

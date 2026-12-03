@@ -723,6 +723,10 @@ radius; "Add marker" puts a ghost at the player. Not yet: auto structure markers
 - [ ] Sounds: pad hum/charge/arrival, telescope creak, each weather kind's ambience, volcano rumble/eruption.
 - [ ] Lang (en_us + nl_nl), advancements (visit all biomes "Full Circle", link first pad, survive each disaster,
       map the whole ring, find every structure).
+- [ ] Real hull underside to match the Atlas: build the ring's bottom (the outer face under the band) in the
+      world to mimic the Atlas hull texture (`assets/ringworld/textures/block/atlas_hull.png`): wide steel
+      plates in staggered rows (longer along the ring), riveted seams, a heavy rib along the ring at regular
+      intervals, and the odd grille and hatch, so the map and the real ring look alike from below.
 - [ ] Recipe book categories, creative tab `ringworld`.
 - [ ] Config screen (mod settings) for client & server options.
 - [ ] Documentation: `README.md` (player guide), `docs/` (architecture, mixin map, formats).
