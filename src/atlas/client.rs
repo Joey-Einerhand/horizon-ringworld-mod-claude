@@ -21,7 +21,8 @@ const SPRITE: &str = "minecraft:block/white_concrete";
 /// tiles of `WALL_TILE` blocks along the ring.
 const WALL_SPRITE: &str = "ringworld:block/atlas_wall";
 const HULL_SPRITE: &str = "ringworld:block/atlas_hull";
-const WALL_TILE: f32 = 256.0;
+/// The wall texture's tile at the closest zoom, in blocks; it grows as the view zooms out.
+const WALL_TILE: f32 = 512.0;
 /// Faces per scene: the game draws at most 4,096 textured faces in one.
 const PER_SCENE: usize = 4000;
 /// Height of the button band, GUI pixels.
@@ -37,7 +38,22 @@ enum Drag {
     View,
     /// Started on the band: the band turns round like a wheel.
     Band,
+    /// The middle button: the picture moves with the pointer.
+    Pan,
 }
+
+/// How the view stood when the screen last closed, so it opens the same way again.
+#[derive(Clone, Copy)]
+struct SavedView {
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    spin: f32,
+    focus: f32,
+    pan: [f32; 2],
+}
+
+static SAVED_VIEW: Mutex<Option<SavedView>> = Mutex::new(None);
 
 /// The merge dialog for Atlas Records another player made.
 struct MergeDialog {
@@ -72,6 +88,11 @@ pub struct Screen {
     zoom: f32,
     /// The band's turn, radians.
     spin: f32,
+    /// Where on the band (angle, spin included) the zoomed-in view centres.
+    focus: f32,
+    /// How far the picture is panned, GUI pixels.
+    pan: [f32; 2],
+    reset: WidgetId,
     drag: Option<Drag>,
     /// The band's angle (spin included) where a band drag took hold.
     grab: f32,
@@ -126,6 +147,7 @@ impl Screen {
             Text::literal("Cancel"),
         ));
         let unlink = widgets.add_button(Button::new(HIDDEN, Text::literal("Unlink")));
+        let reset = widgets.add_button(Button::new(HIDDEN, Text::literal("Reset view")));
         let take = widgets.add_button(Button::new(HIDDEN, Text::literal(TAKE_LABELS[0])));
         let duplicates = widgets.add_button(Button::new(HIDDEN, Text::literal("")));
         let do_merge = widgets.add_button(Button::new(HIDDEN, Text::literal("Merge")));
@@ -133,6 +155,9 @@ impl Screen {
         let mut screen = Self {
             yaw: view::START_YAW,
             pitch: view::START_PITCH,
+            focus: view::start_focus(),
+            pan: [0.0; 2],
+            reset,
             zoom: 0.0,
             spin: 0.0,
             drag: None,
@@ -159,8 +184,36 @@ impl Screen {
             height,
             camera: None,
         };
+        if let Some(v) = *SAVED_VIEW.lock().unwrap() {
+            screen.yaw = v.yaw;
+            screen.pitch = v.pitch;
+            screen.zoom = v.zoom;
+            screen.spin = v.spin;
+            screen.focus = v.focus;
+            screen.pan = v.pan;
+        }
         screen.layout();
         screen
+    }
+
+    /// Keep the view for the next opening.
+    fn save_view(&self) {
+        *SAVED_VIEW.lock().unwrap() = Some(SavedView {
+            yaw: self.yaw,
+            pitch: self.pitch,
+            zoom: self.zoom,
+            spin: self.spin,
+            focus: self.focus,
+            pan: self.pan,
+        });
+    }
+
+    /// The camera back to how the screen first opens it (the zoom and the band's turn stay).
+    fn reset_view(&mut self) {
+        self.yaw = view::START_YAW;
+        self.pitch = view::START_PITCH;
+        self.focus = view::start_focus();
+        self.pan = [0.0; 2];
     }
 
     /// Which buttons show, and what the middle one says.
@@ -213,6 +266,9 @@ impl Screen {
         if let Some(b) = self.widgets.button_mut(self.find) {
             b.rect = show(!c, [mid + 4.0, y, 100.0, BUTTON_H]);
         }
+        if let Some(b) = self.widgets.button_mut(self.reset) {
+            b.rect = show(!c, [mid + 108.0, y, 64.0, BUTTON_H]);
+        }
         if let Some(b) = self.widgets.button_mut(self.exit) {
             b.rect = show(!c, [8.0, y, 60.0, BUTTON_H]);
         }
@@ -236,7 +292,7 @@ impl Screen {
     }
 
     fn camera(&self, ring: &Ring) -> Camera {
-        view::camera(ring, self.rect(), self.yaw, self.pitch, self.zoom)
+        view::camera(ring, self.rect(), self.yaw, self.pitch, self.zoom, self.focus, self.pan)
     }
 }
 
@@ -333,6 +389,7 @@ impl Client {
         }
         screen.layout();
         draw_screen(host, draw, screen, mouse);
+        screen.save_view();
     }
 
     fn with<R>(&self, host: &dyn ClientHost, f: impl FnOnce(&mut Screen) -> R) -> Option<R> {
@@ -350,6 +407,13 @@ impl Client {
             let outcome = s.widgets.mouse_pressed(host, at, button, mods);
             if outcome.handled() {
                 self.act(host, s, outcome);
+                return Flow::Cancel;
+            }
+            // The middle button pans (the right one too).
+            if (button == 2 || button == 1) && !s.confirming && s.merge.is_none() {
+                s.press = Some(at);
+                s.moved = true;
+                s.drag = Some(Drag::Pan);
                 return Flow::Cancel;
             }
             if button == 0 && !s.confirming && s.merge.is_none() && at[1] < s.height - BAND_H {
@@ -376,6 +440,11 @@ impl Client {
     pub fn mouse_released(&self, host: &dyn ClientHost, at: [f32; 2], button: i32) -> Flow {
         let out = self.with(host, |s| {
             let outcome = s.widgets.mouse_released(button);
+            if (button == 2 || button == 1) && s.drag == Some(Drag::Pan) {
+                s.press = None;
+                s.drag = None;
+                return Flow::Cancel;
+            }
             if button == 0 && s.press.take().is_some() {
                 s.drag = None;
                 if !s.moved {
@@ -406,6 +475,10 @@ impl Client {
                 return Flow::Cancel;
             }
             match drag {
+                Drag::Pan => {
+                    s.pan[0] += delta[0];
+                    s.pan[1] += delta[1];
+                }
                 Drag::View => {
                     s.yaw = (s.yaw + delta[0] * 0.4).rem_euclid(360.0);
                     s.pitch = (s.pitch + delta[1] * 0.4).clamp(-89.0, 89.0);
@@ -482,6 +555,8 @@ impl Client {
             *self.close.lock().unwrap() = true;
         } else if id == s.find {
             find_self(host, s);
+        } else if id == s.reset {
+            s.reset_view();
         } else if id == s.add {
             if let Some(ghost) = s.ghost.take() {
                 let name = s
@@ -690,9 +765,9 @@ fn find_self(host: &dyn ClientHost, s: &mut Screen) {
     let (Some(ring), Some(pos)) = (map::ring(), player_block(host)) else {
         return;
     };
+    s.reset_view();
     s.zoom = 1.0;
-    let cam = view::camera(&ring, s.rect(), s.yaw, s.pitch, 1.0);
-    s.spin = (cam.far_angle() - ring.angle(pos[0] as f32 + 0.5)).rem_euclid(TAU);
+    s.spin = (s.focus - ring.angle(pos[0] as f32 + 0.5)).rem_euclid(TAU);
 }
 
 /// One coloured face of the picture.
@@ -757,13 +832,43 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
     let colour = |x: f32, z: f32| grid.map_or(0xFF7FB238, |g| g.colour_at(x, z));
     let ro = r + view::HULL_DEPTH;
     let radius_of = |y: f32| r - (y + 1.0 - view::FLOOR_Y);
-    // The wall texture: one tile is WALL_TILE blocks along the ring and spans the wall's whole face
-    // from its top to the hull's underside.
+    // The wall texture's tile, in blocks each way, by the zoom: its panels stay a handful of pixels
+    // across (busier zoomed out, calmer zoomed in), a power of two so tiles meet at every zoom.
+    let close = (cam.rect[2] - cam.rect[0]).max(1.0) / (c / 5.0);
+    let tile = (WALL_TILE * (close / cam.scale).sqrt())
+        .log2()
+        .round()
+        .exp2()
+        .clamp(128.0, 4096.0)
+        .max(step_x);
     let r_top = radius_of(ring.wall_top - 1.0);
-    let v_of = |rr: f32| ((rr - r_top) / (ro - r_top)).clamp(0.0, 1.0);
     let u_of = |x: f32| {
-        let u0 = x.rem_euclid(WALL_TILE) / WALL_TILE;
-        (u0, (u0 + step_x / WALL_TILE).min(1.0))
+        let u0 = x.rem_euclid(tile) / tile;
+        (u0, (u0 + step_x / tile).min(1.0))
+    };
+    // A wall face from radius `hi` (higher up) down to `lo`, cut where the texture repeats.
+    let strip = |out: &mut Vec<Face>, a0: f32, a1: f32, hi: f32, lo: f32, z: f32, uv: (f32, f32), argb: u32, mid: f32| {
+        let (u0, u1) = uv;
+        let mut top = hi;
+        while top < lo - 0.01 {
+            let k = ((top - r_top) / tile).floor();
+            let edge = (r_top + (k + 1.0) * tile).min(lo);
+            let va = ((top - r_top) / tile - k).clamp(0.0, 1.0);
+            let vb = ((edge - r_top) / tile - k).clamp(0.0, 1.0);
+            out.push(Face {
+                corners: [
+                    ring.polar(a0, top, z),
+                    ring.polar(a1, top, z),
+                    ring.polar(a1, edge, z),
+                    ring.polar(a0, edge, z),
+                ],
+                argb,
+                angle: mid,
+                sprite: WALL_SPRITE,
+                uv: [[u0, va], [u1, va], [u1, vb], [u0, vb]],
+            });
+            top = edge;
+        }
     };
     let is_wall = |z: f32| z < z0 + ring.thickness || z > z1 - ring.thickness;
     for i in 0..n {
@@ -793,18 +898,7 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
         // The walls' outer faces: from the hull up to the edge column's top.
         for (z, zc) in [(z0, z0 + dz / 2.0), (z1, z1 - dz / 2.0)] {
             let top = radius_of(height(xc, zc));
-            out.push(Face {
-                corners: [
-                    ring.polar(a0, ro, z),
-                    ring.polar(a1, ro, z),
-                    ring.polar(a1, top, z),
-                    ring.polar(a0, top, z),
-                ],
-                argb: 0xFFC8C8CC,
-                angle: mid,
-                sprite: WALL_SPRITE,
-                uv: [[u0, v_of(ro)], [u1, v_of(ro)], [u1, v_of(top)], [u0, v_of(top)]],
-            });
+            strip(&mut out, a0, a1, top, ro, z, (u0, u1), 0xFFC8C8CC, mid);
         }
         if !cam.inner_faces_viewer(mid) {
             continue;
@@ -820,8 +914,8 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
             out.push(if wall {
                 // A wall's top: the same panels, seen from above.
                 let (va, vb) = (
-                    (za - z0).rem_euclid(WALL_TILE) / WALL_TILE,
-                    ((za - z0).rem_euclid(WALL_TILE) + dz) / WALL_TILE,
+                    (za - z0).rem_euclid(tile) / tile,
+                    ((za - z0).rem_euclid(tile) + dz) / tile,
                 );
                 Face {
                     corners: [
@@ -836,6 +930,9 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
                     uv: [[u0, va], [u1, va], [u1, vb.min(1.0)], [u0, vb.min(1.0)]],
                 }
             } else {
+                // Hill shading: lighter where the ground rises from its neighbours, darker where it
+                // falls, as a map's relief reads.
+                let rise = y - height(xc - step_x, zc) + (y - height(xc, zc - dz)) * 0.5;
                 Face::plain(
                     [
                         ring.polar(a0, ry, za),
@@ -843,7 +940,7 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
                         ring.polar(a1, ry, zb),
                         ring.polar(a0, ry, zb),
                     ],
-                    argb,
+                    shade(argb, 1.0 + (rise * 0.035).clamp(-0.28, 0.22)),
                     mid,
                 )
             });
@@ -877,18 +974,12 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
                         ring.polar(a1, rn, ze),
                         ring.polar(a0, rn, ze),
                     ];
-                    out.push(if wall {
+                    if wall {
                         // A wall's inner face, over the band: panelled.
-                        Face {
-                            corners,
-                            argb: 0xFFFFFFFF,
-                            angle: mid,
-                            sprite: WALL_SPRITE,
-                            uv: [[u0, v_of(ry)], [u1, v_of(ry)], [u1, v_of(rn)], [u0, v_of(rn)]],
-                        }
+                        strip(&mut out, a0, a1, ry, rn, ze, (u0, u1), 0xFFFFFFFF, mid);
                     } else {
-                        Face::plain(corners, shade(argb, 0.82), mid)
-                    });
+                        out.push(Face::plain(corners, shade(argb, 0.82), mid));
+                    }
                 }
             }
         }
@@ -910,12 +1001,16 @@ fn draw_stars(draw: &mut dyn DrawContext, cam: &Camera, w: f32, h: f32) {
         scale: w.max(h) * 0.9,
         ..*cam
     };
-    for i in 0..420 {
+    for i in 0..900 {
         let u = next() * 2.0 - 1.0;
         let t = next() * TAU;
         let s = (1.0 - u * u).sqrt();
         let p = [s * t.cos(), u, s * t.sin()];
         let q = star_cam.project(p);
+        // Only the half of the sky beyond the ring, never between it and the viewer.
+        if q[2] > 0.0 {
+            continue;
+        }
         let (x, y) = (q[0].floor(), q[1].floor());
         if x < 0.0 || y < 0.0 || x > w || y > h {
             continue;

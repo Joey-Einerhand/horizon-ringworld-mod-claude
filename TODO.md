@@ -251,6 +251,12 @@ topology, generation, rendering, UI, commands, networking and persistence.
       Still open: a LAN guest is never told the period (needs a host-to-guest message), so its needles,
       and anything else client-side that needs the period, still use the stored copy.
 - [ ] Wardens on a copy untested.
+- [ ] Bug reported 2026-12-03 in a world of **seed 97** (ring width 256, circumference 16384, default
+      `ringworld.properties`; world kept as `ArtCheck` in the `ringworld-dev` instance): part of a village
+      street (grass path blocks with dirt under them) generated on the top of the inner wall, near x 30 z 45,
+      overhanging the wall's edge, with a villager and an iron golem walking on the wall top. Villages are
+      placed with the generator's heights, which don't know the walls the ring puts on its rims afterwards;
+      structure pieces reaching into a rim should be cut off (or the village moved off the rim).
 - [x] (probably fixed) Terrain around structures across the seam (engine `3f62286784`): the beardifier of a chunk next to the
       seam now also takes the starts of its copy a period away, moved back. Not confirmed in game: seed 25
       (village in the wall, trial chambers in solid rock) generated the same terrain with and without it;

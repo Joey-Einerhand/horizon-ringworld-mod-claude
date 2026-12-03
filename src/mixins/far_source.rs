@@ -7,15 +7,20 @@ fn ring_far_source(game: &Game<'_>, dim: Dim) -> Option<Arc<dyn horizon_client::
     if dim != Dim::Overworld {
         return source;
     }
-    // Each block state's map colour (RGB), for the Atlas map the wrapped source also samples.
-    let colours: Vec<u32> = game
-        .res
-        .facts()
-        .states
-        .iter()
-        .map(|f| horizon_client::blocks::MAP_COLORS.get(f.map_color as usize).copied().unwrap_or(0))
-        .collect();
+    // Each block state's map colour id, and each biome's grass, foliage and water colours, for the
+    // Atlas map the wrapped source also samples.
+    let map_ids: Vec<u8> = game.res.facts().states.iter().map(|f| f.map_color).collect();
+    let biomes = game.res.biomes();
+    let mut tints = Vec::new();
+    for name in biomes.registry_order() {
+        let id = biomes.id(name) as usize;
+        let info = biomes.get(id as u16);
+        if tints.len() <= id {
+            tints.resize(id + 1, (0x7FB238, 0x48B518, 0x3F76E4));
+        }
+        tints[id] = (info.grass, info.foliage, info.water);
+    }
     source.map(|source| {
-        crate::game::levels::rw_far_terrain::wrap(source, game.pack.assets.registry, colours)
+        crate::game::levels::rw_far_terrain::wrap(source, game.pack.assets.registry, map_ids, tints)
     })
 }

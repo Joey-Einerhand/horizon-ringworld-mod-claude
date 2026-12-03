@@ -104,8 +104,13 @@ impl Camera {
 
     /// The direction from the scene towards the viewer, in scene axes.
     pub fn to_viewer(&self) -> [f32; 3] {
-        // The viewer sits at +depth: rotated z' = -inf. Undo Rx(-pitch), then Ry(yaw).
-        let v = [0.0f32, 0.0, -1.0];
+        // The viewer sits at +depth: rotated z' = -inf.
+        self.unrotate([0.0, 0.0, -1.0])
+    }
+
+    /// A vector of the turned (screen-aligned) axes back in scene axes: undo Rx(-pitch), then
+    /// Ry(yaw).
+    pub fn unrotate(&self, v: [f32; 3]) -> [f32; 3] {
         let (sx, cx) = (self.pitch.to_radians()).sin_cos();
         let r1 = [v[0], v[1] * cx - v[2] * sx, v[1] * sx + v[2] * cx];
         let (sy, cy) = (-self.yaw.to_radians()).sin_cos();
@@ -128,13 +133,25 @@ impl Camera {
     }
 }
 
-/// How far in the view is zoomed: 0 shows the whole ring, 1 about a fifth of it.
-pub fn camera(ring: &Ring, rect: [f32; 4], yaw: f32, pitch: f32, zoom: f32) -> Camera {
+/// Zoomed in, the focus point sits this far off the box's middle (a fraction of its width and
+/// height), so the band sweeps across the screen and more of the ring shows.
+pub const SIDE_OFFSET: [f32; 2] = [-0.16, 0.14];
+
+/// The view: `zoom` 0 shows the whole ring, 1 about a fifth of it. Zoomed in, the camera centres
+/// on the band at angle `focus` (spin included), which doesn't move as the view turns, so turning
+/// pivots steadily about it; `pan` moves the picture by that many GUI pixels.
+pub fn camera(
+    ring: &Ring,
+    rect: [f32; 4],
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    focus: f32,
+    pan: [f32; 2],
+) -> Camera {
     let w = (rect[2] - rect[0]).max(1.0);
     let h = (rect[3] - rect[1]).max(1.0);
     let r = ring.radius();
-    // Whole ring: its diameter fits the box with a margin. Closest: a fifth of the circumference
-    // across the box.
     // Whole ring: its outline, as this view turns it, fits the box with a margin.
     let unit = Camera {
         center: [0.0; 3],
@@ -153,6 +170,7 @@ pub fn camera(ring: &Ring, rect: [f32; 4], yaw: f32, pitch: f32, zoom: f32) -> C
         }
     }
     let whole = (w / span_x).min(h / span_y) * 0.9;
+    // Closest: a fifth of the circumference across the box.
     let close = w / (ring.circumference / 5.0);
     let t = zoom.clamp(0.0, 1.0);
     let scale = whole * (close / whole).powf(t);
@@ -163,13 +181,32 @@ pub fn camera(ring: &Ring, rect: [f32; 4], yaw: f32, pitch: f32, zoom: f32) -> C
         scale,
         rect,
     };
-    // Zoomed in, the far side's band moves towards the box's middle-low, so the ring curves away
-    // into the corners as in the wireframe.
-    let a = cam.far_angle();
-    let far = ring.polar(a, r, ring.center_z());
+    let at = ring.polar(focus, r, ring.center_z());
     let ease = t * t * (3.0 - 2.0 * t);
-    cam.center = [far[0] * ease, far[1] * ease, far[2] * ease];
+    let mut center = [at[0] * ease, at[1] * ease, at[2] * ease];
+    // The picture moved by `pan` and, zoomed in, off to the side.
+    let shift = [
+        pan[0] + SIDE_OFFSET[0] * w * ease,
+        pan[1] + SIDE_OFFSET[1] * h * ease,
+    ];
+    let d = cam.unrotate([-shift[0] / scale, -shift[1] / scale, 0.0]);
+    for i in 0..3 {
+        center[i] -= d[i];
+    }
+    cam.center = center;
     cam
+}
+
+/// The angle of the far side as the opening view sees it: where the focus starts.
+pub fn start_focus() -> f32 {
+    Camera {
+        center: [0.0; 3],
+        yaw: START_YAW,
+        pitch: START_PITCH,
+        scale: 1.0,
+        rect: [0.0; 4],
+    }
+    .far_angle()
 }
 
 #[cfg(test)]
@@ -209,7 +246,7 @@ mod tests {
     #[test]
     fn the_far_side_faces_the_viewer_and_projects_over_the_near_side() {
         let r = ring();
-        let cam = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 0.0);
+        let cam = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 0.0, start_focus(), [0.0; 2]);
         let a = cam.far_angle();
         assert!(cam.inner_faces_viewer(a));
         assert!(!cam.inner_faces_viewer(a + std::f32::consts::PI));
@@ -231,9 +268,32 @@ mod tests {
     #[test]
     fn the_closest_zoom_shows_about_a_fifth_of_the_ring_across() {
         let r = ring();
-        let cam = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 1.0);
+        let cam = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 1.0, start_focus(), [0.0; 2]);
         assert!((cam.scale * r.circumference / 5.0 - 480.0).abs() < 1.0);
-        let whole = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 0.0);
+        let whole = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 0.0, start_focus(), [0.0; 2]);
         assert!(whole.scale * 2.0 * r.radius() < 480.0);
+    }
+
+    #[test]
+    fn panning_moves_the_picture_by_the_pixels_panned() {
+        let r = ring();
+        let rect = [0.0, 0.0, 480.0, 270.0];
+        let f = start_focus();
+        let a = camera(&r, rect, START_YAW, START_PITCH, 0.5, f, [0.0; 2]);
+        let b = camera(&r, rect, START_YAW, START_PITCH, 0.5, f, [30.0, -12.0]);
+        let p = r.polar(f, r.radius(), r.center_z());
+        let (pa, pb) = (a.project(p), b.project(p));
+        assert!((pb[0] - pa[0] - 30.0).abs() < 0.05 && (pb[1] - pa[1] + 12.0).abs() < 0.05, "{pa:?} {pb:?}");
+    }
+
+    #[test]
+    fn zoomed_in_turning_keeps_the_focus_still() {
+        let r = ring();
+        let rect = [0.0, 0.0, 480.0, 270.0];
+        let f = start_focus();
+        let p = r.polar(f, r.radius(), r.center_z());
+        let a = camera(&r, rect, START_YAW, START_PITCH, 1.0, f, [0.0; 2]).project(p);
+        let b = camera(&r, rect, START_YAW + 20.0, START_PITCH - 10.0, 1.0, f, [0.0; 2]).project(p);
+        assert!((a[0] - b[0]).abs() < 0.05 && (a[1] - b[1]).abs() < 0.05, "{a:?} {b:?}");
     }
 }
