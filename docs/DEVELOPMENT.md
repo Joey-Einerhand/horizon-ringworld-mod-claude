@@ -98,6 +98,29 @@ ative\source\<sha>`
   `horizon-launcher play --instance ringworld-dev --world NAME --creative --arg --seed --arg 12345 --arg --control`,
   then drive it with `E:\horizon	argetast\horizon-ctl.exe` (status, command, blocks, screenshot…).
 
+### World creation route (TODO §4, 2026-12-03)
+
+- **World type:** data-pack preset `data/ringworld/worldgen/world_preset/ringworld.json`, listed first through
+  the `minecraft:normal` world-preset tag. Horizon writes the chosen data-pack preset into
+  `<world>/data/minecraft/world_gen_settings.dat` (`horizon:world_preset`); `src/preset.rs` reads it (and a
+  dedicated server's `server.properties` `level-type`). The `ring-default-preset` HEAD mixin on
+  `drain_native_title_request` selects Ringworld once per visit to Create New World and hands the biome
+  registry and the game's data folder to `create::catalog` (`registry_entries` is world-only, so the title
+  screen can't ask the API).
+- **Options screen:** `register_preset_editors` → Horizon's `world_preset_editor` (Done/Cancel in the bottom
+  33 px); `src/create/screen.rs` draws the Ring / Spawn biomes / Spawn structures tabs. Options travel as
+  properties text under `ringworld:options` in the Overworld stem and are saved at creation to
+  `<world>/horizon-mod-data/ringworld/options.properties` (only non-default boxes are written).
+- **Driving it:** GUI 533×300 — title Singleplayer (267,133), Create New World (346,258), World tab
+  (268,10), Customize (347,55), editor tabs (164/267/368, 16), editor Done (187,282), Create (188,283).
+  `horizon-ctl scroll-at X Y AMOUNT` (positive = up). Saves: `%APPDATA%\horizon\instances\ringworld-dev\saves`;
+  remove test worlds with `horizon-launcher worlds delete --instance ringworld-dev "<name>"`.
+- **Unit tests without the SDK slices:** back up `Cargo.toml`/`Cargo.lock`, point `horizon-mod-api` at
+  `E:/horizon/crates/horizon-mod-api`, run
+  `CARGO_TARGET_DIR=E:/horizon-builds/mod-test RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-msvc cargo test --lib`,
+  then restore both files and delete `E:/horizon-builds/mod-test`.
+- Mixin helpers may not carry doc comments or attributes (`E_INVALID_HELPER`): use `//` comments.
+
 ### State on 2026-11-26
 
 | What | Where |

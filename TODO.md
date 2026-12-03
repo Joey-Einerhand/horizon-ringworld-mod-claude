@@ -156,11 +156,11 @@ guaranteed), **🎲 by chance** (vanilla generation decides, nothing guaranteed)
 box shows a checkmark, a die or a cross; hover text says which and what the default is.
 
 **Spawn biomes**
-- [ ] One three-way box **per Overworld biome**, all **✓ always** by default, read from the biome registry at
+- [x] One three-way box **per Overworld biome**, all **✓ always** by default, read from the biome registry at
       startup (so new biomes appear on their own), grouped: cold, temperate, warm, dry, ocean, cave. Each group
       has "set all to ✓ / 🎲 / ✗". **✓** biomes get a minimum area on the belt (§4.3); **✗** biomes are kept
       out of the belt and painted over by a neighbour if the climate makes one anyway.
-- [ ] **Cave biomes pull in their land:** a cave biome set to ✓ forces the surface biome it lies under to ✓;
+- [x] **Cave biomes pull in their land:** a cave biome set to ✓ forces the surface biome it lies under to ✓;
       that box is greyed out with the hint "Needed by Deep Dark" (etc.) until the cave biome is changed.
       Proposed pairs (vanilla places these caves under such land):
       | Cave biome | Forces |
@@ -170,12 +170,20 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       | Lush Caves | Jungle (high humidity) |
 
 **Spawn structures**
-- [ ] One three-way box **per Overworld structure**, read from the structure registry. Defaults: everything
+- [x] One three-way box **per Overworld structure**, read from the structure registry. Defaults: everything
       **✓ always**, except villages: **plains village ✓**, the desert, savanna, snowy and taiga villages
       **✗ never**. Igloos have their own box (✓), so snowy plains keeps one without its village.
-- [ ] A **✓** structure is guaranteed only where its biome exists on the ring: a **✓** structure whose biomes are
-      all **✗** shows a warning on the screen. **🎲** structures generate the vanilla way; **✗** structures
+- [x] A **✓** structure is guaranteed only where its biome exists on the ring: a **✓** structure whose biomes are
+      all **✗** shows a warning on the screen (its name turns red; the warning is in its hover text). **🎲** structures generate the vanilla way; **✗** structures
       never generate.
+
+- [x] **Boxes built and checked in game (2026-12-03):** tabs Ring / Spawn biomes / Spawn structures; scrollable
+      grouped lists (biomes: cold, temperate, warm, dry, mountains, ocean, cave; structures: villages, surface,
+      abandoned camps, ruined portals, ocean, underground) with "Set all" boxes per group; a legend, hover text
+      with each default; the land under a ✓ cave greyed with "needed by …". Structures and their biomes are
+      read from the game's data folder (`worldgen/structure`, biome tags resolved). The spawn biome list offers
+      only ✓ biomes and falls back to Random when its biome stops being ✓. Saved with the world as
+      `biome.<id>=` / `structure.<id>=` lines (non-defaults only). Nothing acts on them until §4.3.
 
 ### 4.3 Making the guarantees happen
 - [ ] **Biome belt:** drive the climate parameters (temperature, humidity, continentalness, erosion,

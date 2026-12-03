@@ -3,9 +3,10 @@
 //! pixels). Every change is written straight into the editor's working dimension stems, so Done keeps
 //! it and Cancel throws it away.
 
+use super::catalog::{self, Catalog};
 use super::options::{
     self, CIRCUMFERENCE_RANGE, DEFAULT_CIRCUMFERENCE, DEFAULT_WALL_HEIGHT, DEFAULT_WIDTH, RingOptions,
-    Size, WALL_HEIGHT_RANGE, WIDTH_RANGE,
+    Size, Tri, WALL_HEIGHT_RANGE, WIDTH_RANGE,
 };
 use mod_api::{ClientHost, DrawContext, Flow, Tag, Text};
 use std::sync::Mutex;
@@ -26,12 +27,41 @@ enum Slider {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Tab {
+    Ring,
+    Biomes,
+    Structures,
+}
+
+impl Tab {
+    const ALL: [Tab; 3] = [Tab::Ring, Tab::Biomes, Tab::Structures];
+    fn label(self) -> &'static str {
+        match self {
+            Tab::Ring => "Ring",
+            Tab::Biomes => "Spawn biomes",
+            Tab::Structures => "Spawn structures",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Biome,
+    Structure,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
 enum Hit {
+    Tab(Tab),
     Size(Size),
     Slider(Slider),
     Spawn,
     River,
     Reset,
+    /// A biome's or structure's box (or its name).
+    Entry(Kind, String),
+    /// A group's "set all" box.
+    SetAll(Kind, &'static str, Tri),
 }
 
 struct Editor {
@@ -39,46 +69,12 @@ struct Editor {
     drag: Option<Slider>,
     /// The spawn biome list is open, scrolled this many rows.
     dropdown: Option<usize>,
+    tab: Tab,
+    /// How far the biome or structure list is scrolled, in GUI pixels.
+    scroll: f32,
 }
 
 static EDITOR: Mutex<Option<Editor>> = Mutex::new(None);
-/// The Overworld's biomes, from the game's registry (`ring-default-preset` hands them over).
-static BIOMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// Biomes that are not the Overworld's.
-const NOT_OVERWORLD: [&str; 11] = [
-    "minecraft:nether_wastes",
-    "minecraft:soul_sand_valley",
-    "minecraft:crimson_forest",
-    "minecraft:warped_forest",
-    "minecraft:basalt_deltas",
-    "minecraft:the_end",
-    "minecraft:end_highlands",
-    "minecraft:end_midlands",
-    "minecraft:small_end_islands",
-    "minecraft:end_barrens",
-    "minecraft:the_void",
-];
-
-/// The game's biome names, once (from the title screen's per-frame mixin).
-pub fn set_biomes(names: impl IntoIterator<Item = String>) {
-    let mut biomes = BIOMES.lock().unwrap();
-    if !biomes.is_empty() {
-        return;
-    }
-    let mut list: Vec<String> =
-        names.into_iter().filter(|n| !NOT_OVERWORLD.contains(&n.as_str())).collect();
-    list.sort_by_key(|n| options::pretty(n));
-    *biomes = list;
-}
-
-pub fn biomes_known() -> bool {
-    !BIOMES.lock().unwrap().is_empty()
-}
-
-fn biomes() -> Vec<String> {
-    BIOMES.lock().unwrap().clone()
-}
 
 fn open(host: &dyn ClientHost) -> bool {
     host.preset_editor().is_some_and(|e| e.screen == options::SCREEN)
@@ -93,6 +89,8 @@ fn with<R>(host: &dyn ClientHost, f: impl FnOnce(&mut Editor) -> R) -> Option<R>
         opts: read(host).unwrap_or_default(),
         drag: None,
         dropdown: None,
+        tab: Tab::Ring,
+        scroll: 0.0,
     });
     Some(f(editor))
 }
@@ -140,8 +138,22 @@ impl Layout {
             h,
             left: [mid - 5.0 - col, col],
             right: [mid + 5.0, col],
-            top: 30.0,
+            top: 32.0,
         }
+    }
+
+    fn tab(&self, t: Tab) -> [f32; 4] {
+        let k = Tab::ALL.iter().position(|x| *x == t).unwrap_or(0) as f32;
+        let tw = 100.0;
+        let x0 = (self.w - 3.0 * tw - 4.0) / 2.0;
+        [(x0 + k * (tw + 2.0)).round(), 6.0, tw, ROW]
+    }
+
+    /// The biome or structure list: both columns wide, under the legend, down to the Done/Cancel band.
+    fn list(&self) -> [f32; 4] {
+        let x = self.left[0];
+        let right = self.right[0] + self.right[1];
+        [x, self.top + LEGEND, right - x, self.h - 36.0 - self.top - LEGEND]
     }
 
     fn row(&self, i: usize) -> [f32; 4] {
@@ -162,15 +174,41 @@ impl Layout {
         })
     }
 
-    fn hits(&self) -> Vec<([f32; 4], Hit)> {
-        let mut v: Vec<([f32; 4], Hit)> =
-            Size::ALL.iter().enumerate().map(|(k, s)| (self.size_button(k), Hit::Size(*s))).collect();
-        for s in [Slider::Circumference, Slider::Width, Slider::WallHeight] {
-            v.push((self.slider(s), Hit::Slider(s)));
+    fn hits(&self, tab: Tab, scroll: f32, cat: &Catalog) -> Vec<([f32; 4], Hit)> {
+        let mut v: Vec<([f32; 4], Hit)> = Tab::ALL.iter().map(|t| (self.tab(*t), Hit::Tab(*t))).collect();
+        match tab {
+            Tab::Ring => {
+                v.extend(Size::ALL.iter().enumerate().map(|(k, s)| (self.size_button(k), Hit::Size(*s))));
+                for s in [Slider::Circumference, Slider::Width, Slider::WallHeight] {
+                    v.push((self.slider(s), Hit::Slider(s)));
+                }
+                v.push((self.row(4), Hit::Spawn));
+                v.push((self.row(5), Hit::River));
+                v.push((self.row(6), Hit::Reset));
+            }
+            Tab::Biomes | Tab::Structures => {
+                let kind = if tab == Tab::Biomes { Kind::Biome } else { Kind::Structure };
+                let list = self.list();
+                let (items, _) = list_items(list, kind, cat);
+                for item in items {
+                    let y = item.rect[1] - scroll;
+                    if y < list[1] || y + item.rect[3] > list[1] + list[3] {
+                        continue;
+                    }
+                    match item.what {
+                        Item::Header(group) => {
+                            for (k, t) in [Tri::Always, Tri::Chance, Tri::Never].into_iter().enumerate() {
+                                let b = set_all_box(item.rect, k);
+                                v.push(([b[0], b[1] - scroll, b[2], b[3]], Hit::SetAll(kind, group, t)));
+                            }
+                        }
+                        Item::Entry(id) => {
+                            v.push(([item.rect[0], y, item.rect[2], item.rect[3]], Hit::Entry(kind, id)));
+                        }
+                    }
+                }
+            }
         }
-        v.push((self.row(4), Hit::Spawn));
-        v.push((self.row(5), Hit::River));
-        v.push((self.row(6), Hit::Reset));
         v
     }
 
@@ -185,6 +223,261 @@ impl Layout {
 
 fn inside(r: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3]
+}
+
+// --- The biome and structure lists ---
+
+/// The legend line above a list.
+const LEGEND: f32 = 14.0;
+const HEADER: f32 = 14.0;
+const ENTRY: f32 = 12.0;
+const BOX: f32 = 9.0;
+const COLUMN: f32 = 140.0;
+
+enum Item {
+    Header(&'static str),
+    Entry(String),
+}
+
+struct Placed {
+    /// In list coordinates: y as if the list were not scrolled.
+    rect: [f32; 4],
+    what: Item,
+}
+
+fn groups(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::Biome => &catalog::BIOME_GROUPS,
+        Kind::Structure => &catalog::STRUCTURE_GROUPS,
+    }
+}
+
+fn ids(kind: Kind, cat: &Catalog) -> &[String] {
+    match kind {
+        Kind::Biome => &cat.biomes,
+        Kind::Structure => &cat.structures,
+    }
+}
+
+fn group_of(kind: Kind, id: &str) -> &'static str {
+    match kind {
+        Kind::Biome => catalog::biome_group(id),
+        Kind::Structure => catalog::structure_group(id),
+    }
+}
+
+/// Every header and entry of a list, and the list's full height.
+fn list_items(list: [f32; 4], kind: Kind, cat: &Catalog) -> (Vec<Placed>, f32) {
+    let width = list[2] - 6.0;
+    let cols = ((width / COLUMN).floor() as usize).clamp(1, 4);
+    let col_w = width / cols as f32;
+    let mut out = Vec::new();
+    let mut y = list[1];
+    for group in groups(kind) {
+        let members: Vec<&String> = ids(kind, cat).iter().filter(|id| group_of(kind, id) == *group).collect();
+        if members.is_empty() {
+            continue;
+        }
+        out.push(Placed { rect: [list[0], y, width, HEADER], what: Item::Header(group) });
+        y += HEADER;
+        for (i, id) in members.iter().enumerate() {
+            let (r, c) = (i / cols, i % cols);
+            out.push(Placed {
+                rect: [list[0] + c as f32 * col_w, y + r as f32 * ENTRY, col_w - 4.0, ENTRY],
+                what: Item::Entry((*id).clone()),
+            });
+        }
+        y += members.len().div_ceil(cols) as f32 * ENTRY + 4.0;
+    }
+    (out, y - list[1])
+}
+
+/// A header's three "set all" boxes, right-aligned.
+fn set_all_box(header: [f32; 4], k: usize) -> [f32; 4] {
+    let x = header[0] + header[2] - (3 - k) as f32 * (BOX + 3.0);
+    [x, header[1] + 2.0, BOX, BOX]
+}
+
+fn max_scroll(l: &Layout, kind: Kind, cat: &Catalog) -> f32 {
+    let list = l.list();
+    let (_, height) = list_items(list, kind, cat);
+    (height - list[3]).max(0.0)
+}
+
+/// A three-way box: a green check, a white die, or a red cross.
+fn draw_tri(draw: &mut dyn DrawContext, r: [f32; 4], t: Tri, dim: bool) {
+    let [x, y, ..] = r;
+    draw.fill(r, if dim { 0xFF606060 } else { 0xFFA0A0A0 });
+    draw.fill([x + 1.0, y + 1.0, BOX - 2.0, BOX - 2.0], 0xFF000000);
+    let px = |draw: &mut dyn DrawContext, i: f32, j: f32, c: u32| draw.fill([x + 1.0 + i, y + 1.0 + j, 1.0, 1.0], c);
+    match t {
+        Tri::Always => {
+            let c = if dim { 0xFF4A7A4A } else { 0xFF50E050 };
+            for (i, j) in [(0, 3), (1, 4), (2, 5), (3, 4), (4, 3), (5, 2), (6, 1)] {
+                px(draw, i as f32, j as f32, c);
+                px(draw, i as f32, j as f32 - 1.0, c);
+            }
+        }
+        Tri::Chance => {
+            let face = if dim { 0xFF909090 } else { 0xFFF0F0F0 };
+            draw.fill([x + 1.0, y + 1.0, BOX - 2.0, BOX - 2.0], face);
+            for (i, j) in [(1, 1), (5, 1), (3, 3), (1, 5), (5, 5)] {
+                px(draw, i as f32, j as f32, 0xFF202020);
+            }
+        }
+        Tri::Never => {
+            let c = if dim { 0xFF804040 } else { 0xFFFF5050 };
+            for i in 0..7 {
+                px(draw, i as f32, i as f32, c);
+                px(draw, i as f32, 6.0 - i as f32, c);
+            }
+        }
+    }
+}
+
+fn tri_word(t: Tri) -> &'static str {
+    match t {
+        Tri::Always => "Always",
+        Tri::Chance => "By chance",
+        Tri::Never => "Never",
+    }
+}
+
+fn entry_tri(o: &RingOptions, kind: Kind, id: &str) -> Tri {
+    match kind {
+        Kind::Biome => o.effective_biome(id),
+        Kind::Structure => o.structure(id),
+    }
+}
+
+/// A ✓ structure none of whose biomes can be on the ring.
+fn homeless(o: &RingOptions, cat: &Catalog, id: &str) -> bool {
+    o.structure(id) == Tri::Always
+        && cat
+            .structure_biomes
+            .get(id)
+            .is_some_and(|b| !b.is_empty() && b.iter().all(|b| o.effective_biome(b) == Tri::Never))
+}
+
+fn draw_list(draw: &mut dyn DrawContext, l: &Layout, e: &Editor, kind: Kind, cat: &Catalog, mouse: [f32; 2]) {
+    let o = &e.opts;
+    // Legend.
+    let mut x = l.left[0];
+    let y = l.top;
+    for t in [Tri::Always, Tri::Chance, Tri::Never] {
+        draw_tri(draw, [x, y + 1.0, BOX, BOX], t, false);
+        draw.text(tri_word(t), [x + BOX + 3.0, y + 2.0], GREY, false);
+        x += BOX + 3.0 + draw.text_width(tri_word(t)) + 10.0;
+    }
+    let help = "Click a box to change it";
+    draw.text(help, [l.right[0] + l.right[1] - draw.text_width(help), y + 2.0], GREY, false);
+
+    let list = l.list();
+    draw.fill(list, 0x60000000);
+    let (items, height) = list_items(list, kind, cat);
+    if items.is_empty() {
+        draw.text("Loading the game's list…", [list[0] + 4.0, list[1] + 4.0], GREY, false);
+        return;
+    }
+    for item in &items {
+        let y = item.rect[1] - e.scroll;
+        if y < list[1] || y + item.rect[3] > list[1] + list[3] {
+            continue;
+        }
+        match &item.what {
+            Item::Header(group) => {
+                draw.text(group, [item.rect[0] + 2.0, y + 3.0], MARK, true);
+                for (k, t) in [Tri::Always, Tri::Chance, Tri::Never].into_iter().enumerate() {
+                    let b = set_all_box(item.rect, k);
+                    let b = [b[0], b[1] - e.scroll, b[2], b[3]];
+                    draw_tri(draw, b, t, false);
+                    if inside(b, mouse) {
+                        frame(draw, [b[0] - 1.0, b[1] - 1.0, b[2] + 2.0, b[3] + 2.0], WHITE);
+                    }
+                }
+                let label = "Set all:";
+                let b0 = set_all_box(item.rect, 0);
+                draw.text(label, [b0[0] - 4.0 - draw.text_width(label), y + 3.0], GREY, false);
+            }
+            Item::Entry(id) => {
+                let r = [item.rect[0], y, item.rect[2], item.rect[3]];
+                let forced = kind == Kind::Biome && o.forced_by(id).is_some();
+                let hover = inside(r, mouse);
+                if hover && !forced {
+                    draw.fill(r, 0x40FFFFFF);
+                }
+                draw_tri(draw, [r[0] + 2.0, y + 1.5, BOX, BOX], entry_tri(o, kind, id), forced);
+                let colour = if forced {
+                    0xFF707070
+                } else if kind == Kind::Structure && homeless(o, cat, id) {
+                    WARN
+                } else {
+                    WHITE
+                };
+                let mut name = short_name(id);
+                let room = r[2] - BOX - 6.0;
+                if draw.text_width(&name) > room {
+                    while name.len() > 3 && draw.text_width(&format!("{name}..")) > room {
+                        name.pop();
+                    }
+                    name = format!("{}..", name.trim_end());
+                }
+                draw.text(&name, [r[0] + BOX + 5.0, y + 2.0], colour, false);
+            }
+        }
+    }
+    if height > list[3] {
+        let bar = (list[3] * list[3] / height).max(8.0);
+        let by = list[1] + (list[3] - bar) * e.scroll / (height - list[3]);
+        draw.fill([list[0] + list[2] - 3.0, by, 3.0, bar], GREY);
+    }
+}
+
+/// The name shown in a list: without the prefix its group header already says.
+fn short_name(id: &str) -> String {
+    let name = options::pretty(id);
+    for prefix in ["Abandoned Camp ", "Village ", "Ruined Portal "] {
+        if let Some(rest) = name.strip_prefix(prefix) {
+            return rest.to_owned();
+        }
+    }
+    name
+}
+
+fn entry_tooltip(o: &RingOptions, cat: &Catalog, kind: Kind, id: &str) -> Vec<String> {
+    let mut lines = vec![options::pretty(id)];
+    match kind {
+        Kind::Biome => {
+            if let Some(cave) = o.forced_by(id) {
+                lines.push(format!("Always: needed by {}", options::pretty(cave)));
+                lines.push(format!("(set {} to something else to change this)", options::pretty(cave)));
+            } else {
+                lines.push(o.biome(id).label().to_owned());
+            }
+            lines.push(format!("Default: {}", tri_word(options::default_biome(id))));
+        }
+        Kind::Structure => {
+            lines.push(o.structure(id).label().to_owned());
+            lines.push(format!("Default: {}", tri_word(options::default_structure(id))));
+            if homeless(o, cat, id) {
+                lines.push("Warning: none of its biomes are on the ring, so it can't be placed.".to_owned());
+            }
+        }
+    }
+    lines
+}
+
+fn set_entry(o: &mut RingOptions, kind: Kind, id: &str, t: Tri) {
+    match kind {
+        Kind::Biome => o.set_biome(id, t),
+        Kind::Structure => o.set_structure(id, t),
+    }
+    // The spawn biome must stay one that's guaranteed.
+    if let Some(b) = o.spawn_biome.clone()
+        && o.effective_biome(&b) != Tri::Always
+    {
+        o.spawn_biome = None;
+    }
 }
 
 fn range_of(s: Slider) -> (i32, i32, i32) {
@@ -258,8 +551,16 @@ fn slider_label(o: &RingOptions, s: Slider) -> String {
     }
 }
 
-fn tooltip(o: &RingOptions, hit: Hit) -> Vec<String> {
+fn tooltip(o: &RingOptions, cat: &Catalog, hit: &Hit) -> Vec<String> {
     match hit {
+        Hit::Tab(t) => vec![match t {
+            Tab::Ring => "The ring's size, walls and spawn.",
+            Tab::Biomes => "Which biomes the ring always has, may have, or never has.",
+            Tab::Structures => "Which structures the ring always has, may have, or never has.",
+        }
+        .to_owned()],
+        Hit::Entry(kind, id) => entry_tooltip(o, cat, *kind, id),
+        Hit::SetAll(_, group, t) => vec![format!("Set every {group} entry to {}", tri_word(*t))],
         Hit::Size(s) => {
             let mut lines = vec![match s.dims() {
                 Some((c, w)) => format!("Ring size {}: {c} around × {w} wide", s.label()),
@@ -319,9 +620,29 @@ pub fn render(host: &dyn ClientHost, draw: &mut dyn DrawContext, id: &str, rect:
 
 fn draw_editor(draw: &mut dyn DrawContext, l: &Layout, e: &Editor, mouse: [f32; 2]) {
     let o = &e.opts;
-    let title = "Ringworld options";
-    let tw = draw.text_width(title);
-    draw.text(title, [((l.w - tw) / 2.0).round(), 10.0], WHITE, true);
+    let cat = catalog::get();
+    for t in Tab::ALL {
+        let r = l.tab(t);
+        let _ = draw.widget_button(r, &Text::literal(t.label()), true, inside(r, mouse) && e.dropdown.is_none());
+        if e.tab == t {
+            frame(draw, [r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], WHITE);
+        }
+    }
+    match e.tab {
+        Tab::Ring => draw_ring(draw, l, e, &cat, mouse),
+        Tab::Biomes => draw_list(draw, l, e, Kind::Biome, &cat, mouse),
+        Tab::Structures => draw_list(draw, l, e, Kind::Structure, &cat, mouse),
+    }
+    if let Some(scroll) = e.dropdown {
+        draw_dropdown(draw, l, o, &cat, scroll, mouse);
+    } else if let Some((_, hit)) = l.hits(e.tab, e.scroll, &cat).into_iter().find(|(r, _)| inside(*r, mouse)) {
+        let lines: Vec<Text> = tooltip(o, &cat, &hit).into_iter().map(Text::literal).collect();
+        let _ = draw.gui_tooltip(&lines, mouse);
+    }
+}
+
+fn draw_ring(draw: &mut dyn DrawContext, l: &Layout, e: &Editor, cat: &Catalog, mouse: [f32; 2]) {
+    let o = &e.opts;
 
     // Ring size: the chosen one framed in white.
     for (k, s) in Size::ALL.iter().enumerate() {
@@ -374,14 +695,8 @@ fn draw_editor(draw: &mut dyn DrawContext, l: &Layout, e: &Editor, mouse: [f32; 
         inside(r6, mouse) && e.dropdown.is_none(),
     );
 
-    super::preview::draw(draw, l.right, l.top, l.h - 36.0, o, biomes().len());
-
-    if let Some(scroll) = e.dropdown {
-        draw_dropdown(draw, l, o, scroll, mouse);
-    } else if let Some((_, hit)) = l.hits().into_iter().find(|(r, _)| inside(*r, mouse)) {
-        let lines: Vec<Text> = tooltip(o, hit).into_iter().map(Text::literal).collect();
-        let _ = draw.gui_tooltip(&lines, mouse);
-    }
+    let guaranteed = cat.biomes.iter().filter(|b| o.effective_biome(b) == Tri::Always).count();
+    super::preview::draw(draw, l.right, l.top, l.h - 36.0, o, guaranteed);
 }
 
 fn frame(draw: &mut dyn DrawContext, r: [f32; 4], argb: u32) {
@@ -391,12 +706,15 @@ fn frame(draw: &mut dyn DrawContext, r: [f32; 4], argb: u32) {
     draw.fill([r[0] + r[2] - 1.0, r[1], 1.0, r[3]], argb);
 }
 
-fn dropdown_entries() -> Vec<Option<String>> {
-    std::iter::once(None).chain(biomes().into_iter().map(Some)).collect()
+/// Random, then every biome set to ✓.
+fn dropdown_entries(o: &RingOptions, cat: &Catalog) -> Vec<Option<String>> {
+    std::iter::once(None)
+        .chain(cat.biomes.iter().filter(|b| o.effective_biome(b) == Tri::Always).cloned().map(Some))
+        .collect()
 }
 
-fn draw_dropdown(draw: &mut dyn DrawContext, l: &Layout, o: &RingOptions, scroll: usize, mouse: [f32; 2]) {
-    let entries = dropdown_entries();
+fn draw_dropdown(draw: &mut dyn DrawContext, l: &Layout, o: &RingOptions, cat: &Catalog, scroll: usize, mouse: [f32; 2]) {
+    let entries = dropdown_entries(o, cat);
     let (r, visible) = l.dropdown(entries.len());
     draw.fill(r, 0xFF000000);
     draw.fill([r[0], r[1], r[2], 1.0], GREY);
@@ -426,9 +744,10 @@ pub fn mouse_pressed(host: &dyn ClientHost, id: &str, rect: [f32; 4], at: [f32; 
         return Flow::Continue;
     }
     let l = Layout::new(rect);
+    let cat = catalog::get();
     let flow = with(host, |e| {
         if let Some(scroll) = e.dropdown {
-            let entries = dropdown_entries();
+            let entries = dropdown_entries(&e.opts, &cat);
             let (r, visible) = l.dropdown(entries.len());
             if inside(r, at) {
                 let i = scroll + ((at[1] - r[1] - 1.0) / 11.0).floor().max(0.0) as usize;
@@ -440,10 +759,33 @@ pub fn mouse_pressed(host: &dyn ClientHost, id: &str, rect: [f32; 4], at: [f32; 
             e.dropdown = None;
             return Flow::Cancel;
         }
-        let Some((r, hit)) = l.hits().into_iter().find(|(r, _)| inside(*r, at)) else {
+        let Some((r, hit)) = l.hits(e.tab, e.scroll, &cat).into_iter().find(|(r, _)| inside(*r, at)) else {
             return Flow::Continue;
         };
         match hit {
+            Hit::Tab(t) => {
+                if e.tab != t {
+                    e.tab = t;
+                    e.scroll = 0.0;
+                }
+            }
+            Hit::Entry(kind, id) => {
+                if kind == Kind::Biome && e.opts.forced_by(&id).is_some() {
+                    return Flow::Cancel;
+                }
+                let next = match kind {
+                    Kind::Biome => e.opts.biome(&id).next(),
+                    Kind::Structure => e.opts.structure(&id).next(),
+                };
+                set_entry(&mut e.opts, kind, &id, next);
+            }
+            Hit::SetAll(kind, group, t) => {
+                let members: Vec<String> =
+                    ids(kind, &cat).iter().filter(|id| group_of(kind, id) == group).cloned().collect();
+                for id in members {
+                    set_entry(&mut e.opts, kind, &id, t);
+                }
+            }
             Hit::Size(s) => e.opts.set_size(s),
             Hit::Slider(s) => {
                 if !slider_enabled(&e.opts, s) {
@@ -453,7 +795,7 @@ pub fn mouse_pressed(host: &dyn ClientHost, id: &str, rect: [f32; 4], at: [f32; 
                 set_slider(&mut e.opts, s, r, at[0]);
             }
             Hit::Spawn => {
-                let entries = dropdown_entries();
+                let entries = dropdown_entries(&e.opts, &cat);
                 let (_, visible) = l.dropdown(entries.len());
                 let current = entries.iter().position(|x| *x == e.opts.spawn_biome).unwrap_or(0);
                 e.dropdown = Some(current.saturating_sub(visible / 2).min(entries.len().saturating_sub(visible)));
@@ -503,9 +845,16 @@ pub fn mouse_scrolled(host: &dyn ClientHost, id: &str, rect: [f32; 4], scroll: [
         return Flow::Continue;
     }
     let l = Layout::new(rect);
+    let cat = catalog::get();
     with(host, |e| {
+        if e.dropdown.is_none() && e.tab != Tab::Ring && scroll[1] != 0.0 {
+            let kind = if e.tab == Tab::Biomes { Kind::Biome } else { Kind::Structure };
+            let step = (scroll[1] as f32).signum() * ENTRY * 3.0;
+            e.scroll = (e.scroll - step).clamp(0.0, max_scroll(&l, kind, &cat));
+            return Flow::Cancel;
+        }
         let Some(at) = e.dropdown else { return Flow::Continue };
-        let entries = dropdown_entries();
+        let entries = dropdown_entries(&e.opts, &cat);
         let (_, visible) = l.dropdown(entries.len());
         let max = entries.len().saturating_sub(visible);
         let step = if scroll[1] > 0.0 { -1 } else if scroll[1] < 0.0 { 1 } else { 0 };
@@ -522,4 +871,44 @@ pub fn key_pressed(host: &dyn ClientHost, id: &str, key: &str) -> Flow {
     // Escape closes the open list first; with none open, Horizon's Cancel takes it.
     with(host, |e| if e.dropdown.take().is_some() { Flow::Cancel } else { Flow::Continue })
         .unwrap_or(Flow::Continue)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_names_drop_their_group_prefix() {
+        assert_eq!(short_name("minecraft:abandoned_camp_birch_forest"), "Birch Forest");
+        assert_eq!(short_name("minecraft:village_plains"), "Plains");
+        assert_eq!(short_name("minecraft:ruined_portal"), "Ruined Portal");
+        assert_eq!(short_name("minecraft:igloo"), "Igloo");
+    }
+
+    #[test]
+    fn a_structure_without_any_biome_left_is_flagged() {
+        let mut cat = Catalog::default();
+        cat.structure_biomes.insert(
+            "minecraft:desert_pyramid".into(),
+            ["minecraft:desert".to_owned()].into_iter().collect(),
+        );
+        let mut o = RingOptions::default();
+        assert!(!homeless(&o, &cat, "minecraft:desert_pyramid"));
+        o.set_biome("minecraft:desert", Tri::Chance);
+        assert!(!homeless(&o, &cat, "minecraft:desert_pyramid"));
+        o.set_biome("minecraft:desert", Tri::Never);
+        assert!(homeless(&o, &cat, "minecraft:desert_pyramid"));
+        o.set_structure("minecraft:desert_pyramid", Tri::Chance);
+        assert!(!homeless(&o, &cat, "minecraft:desert_pyramid"));
+    }
+
+    #[test]
+    fn the_spawn_biome_follows_the_boxes() {
+        let mut o = RingOptions { spawn_biome: Some("minecraft:jungle".into()), ..RingOptions::default() };
+        // Lush Caves keeps the jungle guaranteed.
+        set_entry(&mut o, Kind::Biome, "minecraft:jungle", Tri::Never);
+        assert_eq!(o.spawn_biome.as_deref(), Some("minecraft:jungle"));
+        set_entry(&mut o, Kind::Biome, "minecraft:lush_caves", Tri::Chance);
+        assert_eq!(o.spawn_biome, None);
+    }
 }

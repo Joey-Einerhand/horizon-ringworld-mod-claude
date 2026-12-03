@@ -4,6 +4,64 @@
 
 use crate::ring::config::{RingWorldConfig, parse_properties};
 use crate::ring::{report, settings};
+use std::collections::BTreeMap;
+
+/// A biome's or structure's box: placed at least once, left to chance, or never.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tri {
+    Always,
+    Chance,
+    Never,
+}
+
+impl Tri {
+    pub fn next(self) -> Tri {
+        match self {
+            Tri::Always => Tri::Chance,
+            Tri::Chance => Tri::Never,
+            Tri::Never => Tri::Always,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Tri::Always => "Always (guaranteed at least once)",
+            Tri::Chance => "By chance (vanilla generation decides)",
+            Tri::Never => "Never",
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            Tri::Always => "always",
+            Tri::Chance => "chance",
+            Tri::Never => "never",
+        }
+    }
+    fn from_key(k: &str) -> Option<Tri> {
+        [Tri::Always, Tri::Chance, Tri::Never].into_iter().find(|t| t.key() == k)
+    }
+}
+
+/// Cave biomes and the surface biome each lies under: a guaranteed cave guarantees its land.
+pub const CAVE_LAND: [(&str, &str); 3] = [
+    ("minecraft:deep_dark", "minecraft:jagged_peaks"),
+    ("minecraft:dripstone_caves", "minecraft:windswept_hills"),
+    ("minecraft:lush_caves", "minecraft:jungle"),
+];
+
+/// A biome's default: always.
+pub fn default_biome(_id: &str) -> Tri {
+    Tri::Always
+}
+
+/// A structure's default: always, except villages: only the plains village.
+pub fn default_structure(id: &str) -> Tri {
+    let path = id.rsplit(':').next().unwrap_or(id);
+    if path.starts_with("village_") && path != "village_plains" {
+        Tri::Never
+    } else {
+        Tri::Always
+    }
+}
 
 /// The preset editor's screen id.
 pub const SCREEN: &str = "ringworld:options";
@@ -77,6 +135,10 @@ pub struct RingOptions {
     /// None: Random.
     pub spawn_biome: Option<String>,
     pub ring_river: bool,
+    /// Biomes set away from their default.
+    pub biomes: BTreeMap<String, Tri>,
+    /// Structures set away from their default.
+    pub structures: BTreeMap<String, Tri>,
 }
 
 impl Default for RingOptions {
@@ -88,6 +150,8 @@ impl Default for RingOptions {
             wall_height: DEFAULT_WALL_HEIGHT,
             spawn_biome: None,
             ring_river: false,
+            biomes: BTreeMap::new(),
+            structures: BTreeMap::new(),
         }
     }
 }
@@ -109,6 +173,44 @@ impl RingOptions {
 
     pub fn set_width(&mut self, w: i32) {
         self.width = snap(w, WIDTH_RANGE).min(max_width_for(self.circumference));
+    }
+
+    /// A biome's setting as chosen.
+    pub fn biome(&self, id: &str) -> Tri {
+        self.biomes.get(id).copied().unwrap_or_else(|| default_biome(id))
+    }
+
+    /// The cave biome that forces this biome to always, if one does.
+    pub fn forced_by(&self, id: &str) -> Option<&'static str> {
+        CAVE_LAND
+            .iter()
+            .find(|(cave, land)| *land == id && self.biome(cave) == Tri::Always)
+            .map(|(cave, _)| *cave)
+    }
+
+    /// A biome's setting as the world gets it (a guaranteed cave forces its land).
+    pub fn effective_biome(&self, id: &str) -> Tri {
+        if self.forced_by(id).is_some() { Tri::Always } else { self.biome(id) }
+    }
+
+    pub fn set_biome(&mut self, id: &str, t: Tri) {
+        if t == default_biome(id) {
+            self.biomes.remove(id);
+        } else {
+            self.biomes.insert(id.to_owned(), t);
+        }
+    }
+
+    pub fn structure(&self, id: &str) -> Tri {
+        self.structures.get(id).copied().unwrap_or_else(|| default_structure(id))
+    }
+
+    pub fn set_structure(&mut self, id: &str, t: Tri) {
+        if t == default_structure(id) {
+            self.structures.remove(id);
+        } else {
+            self.structures.insert(id.to_owned(), t);
+        }
     }
 
     pub fn set_wall_height(&mut self, h: i32) {
@@ -153,6 +255,12 @@ impl RingOptions {
             self.spawn_biome.clone().unwrap_or_else(|| "random".to_owned()).replace(':', "\\:"),
         );
         put("ringRiver", self.ring_river.to_string());
+        for (id, t) in &self.biomes {
+            put(&format!("biome.{}", id.replace(':', r"\:")), t.key().to_owned());
+        }
+        for (id, t) in &self.structures {
+            put(&format!("structure.{}", id.replace(':', r"\:")), t.key().to_owned());
+        }
         out
     }
 
@@ -182,6 +290,14 @@ impl RingOptions {
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty() && v != "random");
         o.ring_river = map.get("ringRiver").is_some_and(|v| v.trim() == "true");
+        for (k, v) in &map {
+            let Some(t) = Tri::from_key(v.trim()) else { continue };
+            if let Some(id) = k.strip_prefix("biome.") {
+                o.set_biome(id, t);
+            } else if let Some(id) = k.strip_prefix("structure.") {
+                o.set_structure(id, t);
+            }
+        }
         o
     }
 }
@@ -265,6 +381,24 @@ mod tests {
         o.set_width(1024);
         assert!(o.width < 1024);
         assert_eq!(o.problem(), None);
+    }
+
+    #[test]
+    fn defaults_and_caves() {
+        let mut o = RingOptions::default();
+        assert_eq!(o.structure("minecraft:village_plains"), Tri::Always);
+        assert_eq!(o.structure("minecraft:village_desert"), Tri::Never);
+        assert_eq!(o.structure("minecraft:igloo"), Tri::Always);
+        assert_eq!(o.forced_by("minecraft:jungle"), Some("minecraft:lush_caves"));
+        o.set_biome("minecraft:jungle", Tri::Never);
+        assert_eq!(o.effective_biome("minecraft:jungle"), Tri::Always);
+        o.set_biome("minecraft:lush_caves", Tri::Chance);
+        assert_eq!(o.effective_biome("minecraft:jungle"), Tri::Never);
+        o.set_structure("minecraft:village_desert", Tri::Chance);
+        let back = RingOptions::decode(&o.encode());
+        assert_eq!(back, o);
+        o.set_structure("minecraft:village_desert", Tri::Never);
+        assert!(o.structures.is_empty());
     }
 
     #[test]
