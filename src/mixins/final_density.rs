@@ -24,5 +24,22 @@ fn ring_final_density(world_root: &std::path::Path, resources: &std::path::Path,
     {
         overrides.set("densities", id, json);
     }
+    // The biome belt: the climate entries driven round the ring, and the never-biomes left out.
+    let seed = match settings.as_ref().and_then(|s| s.get("seed")) {
+        Some(horizon_core::nbt::Tag::Long(v)) => *v,
+        _ => 0,
+    };
+    let mut packs = Vec::new();
+    for id in mod_ringworld::belt::DENSITIES {
+        packs.push(
+            overrides
+                .entries("densities")
+                .find(|(entry, _)| *entry == id)
+                .map(|(_, json)| json.to_owned()),
+        );
+    }
+    for (bundle, id, json) in mod_ringworld::generator::ring_belt(world_root, resources, seed, &packs) {
+        overrides.set(&bundle, &id, json);
+    }
     (overrides, warnings)
 }

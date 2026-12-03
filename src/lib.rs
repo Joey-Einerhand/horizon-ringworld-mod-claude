@@ -18,6 +18,7 @@ use mod_api::{
 };
 
 pub mod atlas;
+pub mod belt;
 pub mod create;
 pub mod generator;
 pub mod preset;
@@ -67,6 +68,8 @@ impl Hooks for Mod {
         registrar.register_density_function_type(generator::CEILING, generator::BoundType::CEILING);
         registrar.register_density_function_type(generator::FLOOR, generator::BoundType::FLOOR);
         registrar.register_density_function_type(generator::FADE, generator::BoundType::FADE);
+        registrar.register_density_function_type(belt::VALUE, belt::BeltType::VALUE);
+        registrar.register_density_function_type(belt::WEIGHT, belt::BeltType::WEIGHT);
         atlas::net::register(registrar);
         registrar.register_key_mapping(
             KeyRegistration::new(atlas::client::KEY, "key.keyboard.m")
@@ -115,7 +118,15 @@ impl Hooks for Mod {
         }
         // Vanilla's spawn search could settle outside the band, over the void: spawn on the band's centre
         // line instead (RingWorld's bootstrap spawn). New players still land on a safe surface around it.
-        *event.position = [0, 64, 0];
+        // With a biome belt: the chosen spawn biome's segment, or a land segment for Random.
+        let spawn_x = belt::current().and_then(|(belt, _)| {
+            let config = state::config().ok()?;
+            let options = crate::preset::new_world(None)?;
+            let chosen = crate::preset::options_for(&config, options.as_deref());
+            let seed = host.level(OVERWORLD).and_then(|level| level.seed(&*host)).unwrap_or(0);
+            belt.spawn_x(chosen.spawn_biome.as_deref(), seed)
+        });
+        *event.position = [spawn_x.unwrap_or(0), 64, 0];
         state::debug::set_spawn(*event.position);
         state::set_spawn_to_surface(true);
         Flow::Cancel
@@ -369,6 +380,7 @@ impl Hooks for Mod {
 
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
         event.commands.push(Command::new("ringworld info"));
+        event.commands.push(Command::new("ringworld biomes"));
         event.commands.push(Command::op("ringworld debug", 2));
     }
 
@@ -381,6 +393,12 @@ impl Hooks for Mod {
         match literals.as_slice() {
             ["ringworld", "info"] => {
                 for line in info_lines() {
+                    let _ = host.commands().feedback(Text::literal(line));
+                }
+                Flow::Cancel
+            }
+            ["ringworld", "biomes"] => {
+                for line in biome_lines() {
                     let _ = host.commands().feedback(Text::literal(line));
                 }
                 Flow::Cancel
@@ -470,25 +488,51 @@ impl Hooks for Mod {
 /// Lift a new ring world's spawn from the centre line's placeholder height onto the ground there, so
 /// nobody spawns inside a hill or under the sea floor.
 fn spawn_on_surface(host: &mut dyn ServerHost) {
-    let heights = host.surface_heights(OVERWORLD, &[(0, 0)], Heightmap::MotionBlocking);
+    let x = state::debug::spawn().map_or(0, |p| p[0]);
+    let heights = host.surface_heights(OVERWORLD, &[(x, 0)], Heightmap::MotionBlocking);
     match heights.ok().and_then(|h| h.first().copied().flatten()) {
         Some(y) => {
             if host
                 .commands()
-                .run_command(&format!("setworldspawn 0 {y} 0"))
+                .run_command(&format!("setworldspawn {x} {y} 0"))
             {
-                state::debug::set_spawn([0, y, 0]);
+                state::debug::set_spawn([x, y, 0]);
                 state::set_spawn_to_surface(false);
             } else {
                 state::debug::error("setworldspawn refused".to_owned());
             }
         }
         // Not loaded yet: try again when the next server start or tick has it.
-        None => state::debug::error("spawn column (0, 0) not loaded".to_owned()),
+        None => state::debug::error(format!("spawn column ({x}, 0) not loaded")),
     }
 }
 
 /// A new world's ring settings, saved in its folder, when the config makes new worlds rings.
+/// `/ringworld biomes`: the belt round the ring and whether each guaranteed biome is really there.
+fn biome_lines() -> Vec<String> {
+    let Some((belt, table)) = belt::current() else {
+        return vec![format!("No biome belt in this world ({}).", state::debug::belt())];
+    };
+    let audit = belt.audit(&table);
+    let missing: Vec<&str> = audit.iter().filter(|(_, ok)| !ok).map(|(b, _)| b.as_str()).collect();
+    let mut lines = vec![format!(
+        "Biome belt: {} segments round {} blocks; {} of {} guaranteed biomes check out.",
+        belt.segments.len(),
+        belt.circumference,
+        audit.len() - missing.len(),
+        audit.len()
+    )];
+    for s in &belt.segments {
+        let cave = s.cave.as_deref().map(|c| format!(" (over {})", create::options::pretty(c))).unwrap_or_default();
+        let x = s.centre().rem_euclid(belt.circumference);
+        lines.push(format!("  x {x:>6}: {}{cave}", create::options::pretty(&s.biome)));
+    }
+    if !missing.is_empty() {
+        lines.push(format!("Not where planned: {}", missing.join(", ")));
+    }
+    lines
+}
+
 fn create_world_settings(host: &mut dyn ServerHost) -> state::World {
     let config = match state::config() {
         Ok(config) => config,

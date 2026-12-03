@@ -571,25 +571,7 @@ pub fn ring_final_density(
         let Some(settings) = settings else {
             return Ok(None);
         };
-        let vanilla = match pack {
-            Some(text) => text.to_owned(),
-            None => {
-                let bundle = resources.join("worldgen").join("densities.json");
-                let text = std::fs::read_to_string(&bundle)
-                    .map_err(|e| format!("{}: {e}", bundle.display()))?;
-                let all: serde_json::Value =
-                    serde_json::from_str(&text).map_err(|e| format!("densities.json: {e}"))?;
-                match &all[FINAL_DENSITY] {
-                    serde_json::Value::String(s) => s.clone(),
-                    serde_json::Value::Null => {
-                        return Err(format!("densities.json has no {FINAL_DENSITY}"));
-                    }
-                    other => other.to_string(),
-                }
-            }
-        };
-        let vanilla: serde_json::Value =
-            serde_json::from_str(&vanilla).map_err(|e| format!("{FINAL_DENSITY}: {e}"))?;
+        let vanilla = vanilla_density(resources, FINAL_DENSITY, pack)?;
         let shape = Shape::of(&settings);
         state::debug::set_generator(format!(
             "ring shape (Z {}..{}, rim {}, wall top Y {})",
@@ -609,6 +591,101 @@ pub fn ring_final_density(
             None
         }
     }
+}
+
+/// A density entry as the world sees it: a data pack's, else the game's prepared bundle's.
+fn vanilla_density(resources: &Path, id: &str, pack: Option<&str>) -> Result<serde_json::Value, String> {
+    let text = match pack {
+        Some(text) => text.to_owned(),
+        None => {
+            let bundle = resources.join("worldgen").join("densities.json");
+            let text = std::fs::read_to_string(&bundle)
+                .map_err(|e| format!("{}: {e}", bundle.display()))?;
+            let all: serde_json::Value =
+                serde_json::from_str(&text).map_err(|e| format!("densities.json: {e}"))?;
+            match &all[id] {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Null => return Err(format!("densities.json has no {id}")),
+                other => other.to_string(),
+            }
+        }
+    };
+    serde_json::from_str(&text).map_err(|e| format!("{id}: {e}"))
+}
+
+/// The options a ring world was made with: saved with it, or, for a world being made, the ones
+/// chosen on the options screen. None for a ring made before the options existed (it keeps
+/// vanilla's climate).
+fn world_options(world_root: &Path) -> Option<crate::create::options::RingOptions> {
+    let saved = world_root
+        .join("horizon-mod-data")
+        .join(crate::MOD_ID)
+        .join(crate::preset::OPTIONS_FILE);
+    if let Ok(text) = std::fs::read_to_string(&saved) {
+        return Some(crate::create::options::RingOptions::decode(&text));
+    }
+    if has_overworld_chunks(world_root) {
+        return None;
+    }
+    let options = crate::preset::new_world(Some(world_root))?;
+    let config = state::config().ok()?;
+    Some(crate::preset::options_for(&config, options.as_deref()))
+}
+
+/// The biome belt's overrides for a ring world (`(bundle, id, json)`): the five climate entries
+/// driven round the ring and, when some biome is set to never, the Overworld stem with a biome
+/// table that leaves it out. `packs` holds a data pack's version of each of `belt::DENSITIES`.
+/// Empty for a world that isn't a ring or keeps vanilla's climate.
+pub fn ring_belt(
+    world_root: &Path,
+    resources: &Path,
+    seed: i64,
+    packs: &[Option<String>],
+) -> Vec<(String, String, String)> {
+    let result = (|| -> Result<Vec<(String, String, String)>, String> {
+        let Some(settings) = world_ring(world_root)? else {
+            crate::belt::set_current(None);
+            return Ok(Vec::new());
+        };
+        let Some(opts) = world_options(world_root) else {
+            crate::belt::set_current(None);
+            return Ok(Vec::new());
+        };
+        let path = resources.join("biome-parameters").join("overworld.json");
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let table = crate::belt::parse_table(&text)?;
+        let kept = crate::belt::filtered(&table, &opts);
+        let used = kept.as_deref().unwrap_or(&table);
+        let belt = crate::belt::Belt::plan(used, &opts, settings.circumference_blocks(), seed);
+        let mut out = Vec::new();
+        for (k, id) in crate::belt::DENSITIES.iter().enumerate() {
+            let vanilla = vanilla_density(resources, id, packs.get(k).and_then(|p| p.as_deref()))?;
+            out.push(("densities".to_owned(), id.to_string(), belt.wrap(k, vanilla).to_string()));
+        }
+        if let Some(kept) = &kept {
+            let stem = serde_json::json!({
+                "type": "minecraft:overworld",
+                "generator": {
+                    "type": "minecraft:noise",
+                    "settings": "minecraft:overworld",
+                    "biome_source": crate::belt::biome_source_json(kept),
+                },
+            });
+            out.push(("dimensions".to_owned(), "minecraft:overworld".to_owned(), stem.to_string()));
+        }
+        state::debug::set_belt(format!(
+            "{} segments, {} biomes left out",
+            belt.segments.len(),
+            table.len() - used.len()
+        ));
+        crate::belt::set_current(Some((belt, used.to_vec())));
+        Ok(out)
+    })();
+    result.unwrap_or_else(|e| {
+        crate::belt::set_current(None);
+        state::debug::set_belt(format!("vanilla climate, failed: {e}"));
+        Vec::new()
+    })
 }
 
 #[cfg(test)]

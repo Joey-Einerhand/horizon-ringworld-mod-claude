@@ -1,0 +1,679 @@
+//! The biome belt (TODO §4.3): the Overworld's climate driven round the ring so every ✓ biome gets a
+//! stretch of its own and no ✗ biome appears.
+//!
+//! Vanilla picks a biome from six climate values (temperature, humidity, continentalness, erosion,
+//! depth, weirdness) by the nearest entry of the Overworld's parameter table
+//! (`<resources>/biome-parameters/overworld.json`). The ring's climate becomes
+//!
+//! ```text
+//! value = belt(x) + weight(x) · vanilla(x, z)
+//! ```
+//!
+//! for each of temperature, humidity (vegetation), continentalness, erosion and weirdness (ridges):
+//! the ring is cut into one segment per ✓ biome, each with a **core** where `belt` is a point inside
+//! that biome's entry and `weight` is 0, so the core is that biome across the whole band. Between
+//! cores the belt eases from one point to the next and vanilla's noise comes back in, so borders
+//! wander and 🎲 biomes turn up by chance. Terrain reads the same continentalness, erosion and
+//! weirdness, so mountains rise under peak biomes and the sea under ocean biomes. Depth stays
+//! vanilla's: a ✓ cave biome rides on its land's segment, whose point is also inside the cave's entry.
+//!
+//! ✗ biomes are taken out of the table the world's biome source uses, so a neighbour stands in
+//! wherever the climate would have made one.
+
+use crate::create::options::{CAVE_LAND, RingOptions, Tri};
+use mod_api::{DensityFunction, DensityFunctionType, serde_json};
+use std::sync::Arc;
+
+/// The climate axes the belt drives, in this order.
+pub const AXES: [&str; 5] = ["temperature", "humidity", "continentalness", "erosion", "weirdness"];
+/// The density entries that carry them in 26.3.
+pub const DENSITIES: [&str; 5] = [
+    "minecraft:overworld/temperature",
+    "minecraft:overworld/vegetation",
+    "minecraft:overworld/continents",
+    "minecraft:overworld/erosion",
+    "minecraft:overworld/ridges",
+];
+/// The density node type names (`ringworld:belt`, `ringworld:belt_weight`).
+pub const VALUE: &str = "belt";
+pub const WEIGHT: &str = "belt_weight";
+/// How much of vanilla's noise is mixed in midway between two cores.
+pub const NOISE: f32 = 0.35;
+/// The share of a segment that is its core.
+const CORE: f32 = 0.45;
+
+/// The belt and biome table of the world last opened (for `/ringworld biomes`, spawn and structures).
+static CURRENT: std::sync::RwLock<Option<(Belt, Vec<Entry>)>> = std::sync::RwLock::new(None);
+
+pub fn set_current(belt: Option<(Belt, Vec<Entry>)>) {
+    *CURRENT.write().unwrap() = belt;
+}
+
+pub fn current() -> Option<(Belt, Vec<Entry>)> {
+    CURRENT.read().unwrap().clone()
+}
+
+/// One entry of the parameter table.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub biome: String,
+    /// `[min, max]` per axis of [`AXES`].
+    pub ranges: [[f32; 2]; 5],
+    pub depth: [f32; 2],
+    pub offset: f32,
+}
+
+impl Entry {
+    fn centre(&self) -> [f32; 5] {
+        self.ranges.map(|[a, b]| (a + b) / 2.0)
+    }
+
+    fn surface(&self) -> bool {
+        self.depth[0] <= 0.0 && self.depth[1] >= 0.0
+    }
+
+    /// How roomy the entry is (product of its widths inside -1..1).
+    fn room(&self) -> f32 {
+        self.ranges.iter().map(|[a, b]| (b - a).max(0.0) + 1e-3).product()
+    }
+
+    /// The squared distance vanilla ranks entries by.
+    pub fn distance(&self, point: &[f32; 5], depth: f32) -> f32 {
+        let d = |[a, b]: [f32; 2], v: f32| {
+            if v < a {
+                a - v
+            } else if v > b {
+                v - b
+            } else {
+                0.0
+            }
+        };
+        let mut sum = d(self.depth, depth).powi(2) + self.offset.powi(2);
+        for (r, v) in self.ranges.iter().zip(point) {
+            sum += d(*r, *v).powi(2);
+        }
+        sum
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        let mut p = serde_json::Map::new();
+        for (axis, r) in AXES.iter().zip(&self.ranges) {
+            p.insert(axis.to_string(), serde_json::json!(r));
+        }
+        p.insert("depth".into(), serde_json::json!(self.depth));
+        p.insert("offset".into(), serde_json::json!(self.offset));
+        serde_json::json!({ "biome": self.biome, "parameters": p })
+    }
+}
+
+/// The parameter table, from the report's JSON (`{"biomes": [{"biome", "parameters"}]}`).
+pub fn parse_table(text: &str) -> Result<Vec<Entry>, String> {
+    let json: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let list = json["biomes"].as_array().ok_or("no biomes list")?;
+    let range = |v: &serde_json::Value| -> Option<[f32; 2]> {
+        match v {
+            serde_json::Value::Number(n) => {
+                let x = n.as_f64()? as f32;
+                Some([x, x])
+            }
+            serde_json::Value::Array(a) if a.len() == 2 => {
+                Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32])
+            }
+            _ => None,
+        }
+    };
+    list.iter()
+        .map(|e| {
+            let p = &e["parameters"];
+            let mut ranges = [[0.0; 2]; 5];
+            for (k, axis) in AXES.iter().enumerate() {
+                ranges[k] = range(&p[*axis]).ok_or_else(|| format!("bad {axis}"))?;
+            }
+            Ok(Entry {
+                biome: e["biome"].as_str().ok_or("no biome")?.to_owned(),
+                ranges,
+                depth: range(&p["depth"]).ok_or("bad depth")?,
+                offset: p["offset"].as_f64().unwrap_or(0.0) as f32,
+            })
+        })
+        .collect()
+}
+
+/// The biome vanilla picks for a climate point.
+pub fn nearest<'a>(table: &'a [Entry], point: &[f32; 5], depth: f32) -> Option<&'a str> {
+    table
+        .iter()
+        .min_by(|a, b| a.distance(point, depth).total_cmp(&b.distance(point, depth)))
+        .map(|e| e.biome.as_str())
+}
+
+/// The table without the ✗ biomes (None when nothing is left out).
+pub fn filtered(table: &[Entry], opts: &RingOptions) -> Option<Vec<Entry>> {
+    let kept: Vec<Entry> =
+        table.iter().filter(|e| opts.effective_biome(&e.biome) != Tri::Never).cloned().collect();
+    (kept.len() != table.len() && !kept.is_empty()).then_some(kept)
+}
+
+/// A multi-noise biome source listing `table`.
+pub fn biome_source_json(table: &[Entry]) -> serde_json::Value {
+    serde_json::json!({
+        "type": "minecraft:multi_noise",
+        "biomes": table.iter().map(Entry::to_json).collect::<Vec<_>>(),
+    })
+}
+
+/// One ✓ biome's stretch of the ring.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Segment {
+    pub biome: String,
+    /// A ✓ cave biome under this segment's core, if any.
+    pub cave: Option<String>,
+    pub start: i32,
+    pub len: i32,
+    /// The climate point of the core.
+    pub point: [f32; 5],
+}
+
+impl Segment {
+    pub fn centre(&self) -> i32 {
+        self.start + self.len / 2
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Belt {
+    pub circumference: i32,
+    pub segments: Vec<Segment>,
+    /// ✓ cave biomes no segment's land can carry.
+    pub unplaced: Vec<String>,
+}
+
+/// Biomes that are thin by nature get a shorter segment.
+fn share(biome: &str) -> f32 {
+    match biome.rsplit(':').next().unwrap_or(biome) {
+        "river" | "frozen_river" | "beach" | "snowy_beach" | "stony_shore" => 0.5,
+        _ => 1.0,
+    }
+}
+
+/// Dry land to stand on: not sea, river, beach or shore.
+pub fn is_land(biome: &str) -> bool {
+    let path = biome.rsplit(':').next().unwrap_or(biome);
+    !(path.contains("ocean") || path.contains("river") || path.contains("beach") || path == "stony_shore")
+}
+
+/// A splitmix step, for seed-dependent choices that don't depend on the platform.
+fn mix(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// The temperature band vanilla's builder sorts biomes into (0 frozen … 4 hot).
+fn band(t: f32) -> usize {
+    [-0.45, -0.15, 0.2, 0.55].iter().filter(|edge| t >= **edge).count()
+}
+
+impl Belt {
+    /// Plans the belt: one segment per ✓ surface biome present in the table.
+    pub fn plan(table: &[Entry], opts: &RingOptions, circumference: i32, seed: i64) -> Belt {
+        let caves: Vec<(&str, &str)> = CAVE_LAND
+            .iter()
+            .filter(|(cave, _)| opts.biome(cave) == Tri::Always)
+            .map(|(c, l)| (*c, *l))
+            .collect();
+        let mut biomes: Vec<&str> = table
+            .iter()
+            .filter(|e| e.surface() && opts.effective_biome(&e.biome) == Tri::Always)
+            .map(|e| e.biome.as_str())
+            .collect();
+        biomes.sort();
+        biomes.dedup();
+        let mut planned: Vec<Segment> = biomes
+            .iter()
+            .map(|biome| {
+                let cave = caves.iter().find(|(_, land)| land == biome).map(|(c, _)| *c);
+                Segment {
+                    biome: biome.to_string(),
+                    cave: cave.map(str::to_owned),
+                    start: 0,
+                    len: 0,
+                    point: choose_point(table, biome, cave),
+                }
+            })
+            .collect();
+        // Other ✓ cave biomes ride on the land whose entry overlaps theirs most.
+        let mut others: Vec<&str> = table
+            .iter()
+            .filter(|e| opts.biome(&e.biome) == Tri::Always)
+            .map(|e| e.biome.as_str())
+            // A cave biome: no entry of it reaches the surface.
+            .filter(|b| !table.iter().any(|e| e.biome == *b && e.surface()))
+            .filter(|b| !planned.iter().any(|s| s.cave.as_deref() == Some(*b)))
+            .collect();
+        others.sort();
+        others.dedup();
+        let mut unplaced = Vec::new();
+        for cave in others {
+            let best = planned
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.cave.is_none())
+                .filter_map(|(i, s)| overlap_point(table, &s.biome, cave).map(|(p, room)| (i, p, room)))
+                .max_by(|a, b| a.2.total_cmp(&b.2));
+            match best {
+                Some((i, point, _)) => {
+                    planned[i].cave = Some(cave.to_owned());
+                    planned[i].point = point;
+                }
+                None => unplaced.push(cave.to_owned()),
+            }
+        }
+        // Snake through the temperature bands (sea to inland, then back), then lay the snake out
+        // up-and-back so neighbours stay close in climate all the way round, seam included.
+        planned.sort_by(|a, b| {
+            let (ba, bb) = (band(a.point[0]), band(b.point[0]));
+            let dir = if ba % 2 == 0 { 1.0 } else { -1.0 };
+            ba.cmp(&bb).then((dir * a.point[2]).total_cmp(&(dir * b.point[2])))
+        });
+        let mut ring: Vec<Segment> = planned.iter().step_by(2).cloned().collect();
+        let back: Vec<Segment> = planned.iter().skip(1).step_by(2).cloned().collect();
+        ring.extend(back.into_iter().rev());
+        // Seed: where round the ring the belt starts.
+        if !ring.is_empty() {
+            let turn = (mix(seed as u64) % ring.len() as u64) as usize;
+            ring.rotate_left(turn);
+        }
+        let total: f32 = ring.iter().map(|s| share(&s.biome)).sum();
+        let mut x = 0.0f32;
+        let start_offset = (mix(seed as u64 ^ 0x5EED) % circumference.max(1) as u64) as i32;
+        let mut starts = Vec::with_capacity(ring.len());
+        for s in &ring {
+            starts.push(x.round() as i32);
+            x += share(&s.biome) / total * circumference as f32;
+        }
+        for (i, s) in ring.iter_mut().enumerate() {
+            let next = starts.get(i + 1).copied().unwrap_or(circumference);
+            s.start = (starts[i] + start_offset).rem_euclid(circumference.max(1));
+            s.len = next - starts[i];
+        }
+        Belt { circumference, segments: ring, unplaced }
+    }
+
+    /// The belt's value on `axis` and the weight of vanilla's noise, at block `x`.
+    pub fn at(&self, axis: usize, x: i32) -> (f32, f32) {
+        let n = self.segments.len();
+        if n == 0 || self.circumference <= 0 {
+            return (0.0, 1.0);
+        }
+        let c = self.circumference;
+        let first = self.segments[0].start;
+        // Position along the ring from the first segment's start.
+        let pos = (x - first).rem_euclid(c);
+        let i = self
+            .segments
+            .partition_point(|s| (s.start - first).rem_euclid(c) <= pos)
+            .saturating_sub(1);
+        let seg = &self.segments[i];
+        let local = (pos - (seg.start - first).rem_euclid(c)) as f32 / seg.len.max(1) as f32;
+        let half = CORE / 2.0;
+        // t: how far from this core's edge toward the neighbour's, 0 at the edge, 0.5 at the border
+        // (the neighbour sees 1 - t there, so both sides meet).
+        let (other, t) = if local < 0.5 - half {
+            let prev = &self.segments[(i + n - 1) % n];
+            (prev, 0.5 * (1.0 - local / (0.5 - half)))
+        } else if local > 0.5 + half {
+            let next = &self.segments[(i + 1) % n];
+            (next, 0.5 * (local - 0.5 - half) / (0.5 - half))
+        } else {
+            return (seg.point[axis], 0.0);
+        };
+        let smooth = |u: f32| u * u * (3.0 - 2.0 * u);
+        let value = seg.point[axis] + (other.point[axis] - seg.point[axis]) * smooth(t);
+        (value, NOISE * smooth((2.0 * t).min(1.0)))
+    }
+
+    /// The segment whose core holds block `x`, if one does.
+    pub fn core_at(&self, x: i32) -> Option<&Segment> {
+        self.segments.iter().find(|s| {
+            let half = (s.len as f32 * CORE / 2.0) as i32;
+            (x - s.centre()).rem_euclid(self.circumference) <= half
+                || (s.centre() - x).rem_euclid(self.circumference) <= half
+        })
+    }
+
+    /// Where a new world's spawn goes: the centre of the chosen biome's segment, or (Random, or a
+    /// biome without a segment) of a land segment picked by the seed.
+    pub fn spawn_x(&self, biome: Option<&str>, seed: i64) -> Option<i32> {
+        if let Some(s) = biome.and_then(|b| self.segment_of(b)) {
+            return Some(s.centre().rem_euclid(self.circumference));
+        }
+        let land: Vec<&Segment> = self.segments.iter().filter(|s| is_land(&s.biome)).collect();
+        let pick = land.get((mix(seed as u64 ^ 0x5BA4) % land.len().max(1) as u64) as usize)?;
+        Some(pick.centre().rem_euclid(self.circumference))
+    }
+
+    pub fn segment_of(&self, biome: &str) -> Option<&Segment> {
+        self.segments.iter().find(|s| s.biome == biome)
+    }
+
+    /// Each planned biome and whether the table really gives it at its core's centre (and its cave
+    /// below), with ✗ biomes left out of `table`. `/ringworld biomes` and the tests read this.
+    pub fn audit(&self, table: &[Entry]) -> Vec<(String, bool)> {
+        let mut out = Vec::new();
+        for s in &self.segments {
+            let ok = nearest(table, &s.point, 0.0) == Some(s.biome.as_str());
+            out.push((s.biome.clone(), ok));
+            if let Some(cave) = &s.cave {
+                let depth = table
+                    .iter()
+                    .find(|e| &e.biome == cave)
+                    .map_or(0.5, |e| (e.depth[0] + e.depth[1]) / 2.0);
+                out.push((cave.clone(), nearest(table, &s.point, depth) == Some(cave.as_str())));
+            }
+        }
+        out.extend(self.unplaced.iter().map(|c| (c.clone(), false)));
+        out
+    }
+
+    /// The density node JSON for `axis`, value or weight.
+    pub fn node_json(&self, kind: &str, axis: usize) -> serde_json::Value {
+        serde_json::json!({
+            "type": format!("{}:{kind}", crate::MOD_ID),
+            "axis": axis,
+            "circumference": self.circumference,
+            "segments": self.segments.iter().map(|s| {
+                serde_json::json!([s.start, s.len, s.point[0], s.point[1], s.point[2], s.point[3], s.point[4]])
+            }).collect::<Vec<_>>(),
+        })
+    }
+
+    /// `vanilla` (a climate entry's JSON) driven by the belt: `belt + weight · vanilla`, inside
+    /// vanilla's own cache wrapper if it has one.
+    pub fn wrap(&self, axis: usize, vanilla: serde_json::Value) -> serde_json::Value {
+        let (cache, inner) = match vanilla["type"].as_str() {
+            Some("minecraft:cache" | "minecraft:flat_cache" | "minecraft:cache_2d") => {
+                (vanilla["type"].clone(), vanilla["input"].clone())
+            }
+            _ => (serde_json::Value::Null, vanilla),
+        };
+        let driven = serde_json::json!({
+            "type": "minecraft:add",
+            "left": {
+                "type": "minecraft:mul",
+                "left": inner,
+                "right": self.node_json(WEIGHT, axis),
+            },
+            "right": self.node_json(VALUE, axis),
+        });
+        if cache.is_null() { driven } else { serde_json::json!({ "type": cache, "input": driven }) }
+    }
+
+    fn decode(json: &str) -> Result<(Belt, usize), String> {
+        let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let axis = v["axis"].as_u64().filter(|a| *a < 5).ok_or("axis must be 0..4")? as usize;
+        let circumference =
+            v["circumference"].as_i64().filter(|c| *c > 0).ok_or("circumference must be positive")?
+                as i32;
+        let mut segments = Vec::new();
+        for s in v["segments"].as_array().ok_or("segments must be a list")? {
+            let n = |k: usize| s[k].as_f64().ok_or("segment values must be numbers");
+            segments.push(Segment {
+                biome: String::new(),
+                cave: None,
+                start: n(0)? as i32,
+                len: n(1)? as i32,
+                point: [n(2)? as f32, n(3)? as f32, n(4)? as f32, n(5)? as f32, n(6)? as f32],
+            });
+        }
+        Ok((Belt { circumference, segments, unplaced: Vec::new() }, axis))
+    }
+}
+
+/// The climate point of a biome's core: the centre of its roomiest surface entry, or, with a cave
+/// riding on it, the centre of where that entry and the cave's overlap.
+fn choose_point(table: &[Entry], biome: &str, cave: Option<&str>) -> [f32; 5] {
+    if let Some((point, _)) = cave.and_then(|cave| overlap_point(table, biome, cave)) {
+        return point;
+    }
+    table
+        .iter()
+        .filter(|e| e.biome == biome && e.surface())
+        .max_by(|a, b| a.room().total_cmp(&b.room()))
+        .map_or([0.0; 5], |e| e.centre())
+}
+
+/// The centre of the roomiest overlap of one of `land`'s surface entries with one of `cave`'s, and
+/// how roomy it is.
+fn overlap_point(table: &[Entry], land: &str, cave: &str) -> Option<([f32; 5], f32)> {
+    let mut best: Option<([f32; 5], f32)> = None;
+    for l in table.iter().filter(|e| e.biome == land && e.surface()) {
+        for c in table.iter().filter(|e| e.biome == cave) {
+            let mut both = [[0.0f32; 2]; 5];
+            let mut room = 1.0;
+            let mut ok = true;
+            for k in 0..5 {
+                let lo = l.ranges[k][0].max(c.ranges[k][0]);
+                let hi = l.ranges[k][1].min(c.ranges[k][1]);
+                if lo > hi {
+                    ok = false;
+                    break;
+                }
+                both[k] = [lo, hi];
+                room *= hi - lo + 1e-3;
+            }
+            if ok && best.is_none_or(|(_, r)| room > r) {
+                best = Some((both.map(|[a, b]| (a + b) / 2.0), room));
+            }
+        }
+    }
+    best
+}
+
+/// `ringworld:belt` and `ringworld:belt_weight`.
+pub struct BeltType {
+    weight: bool,
+}
+
+impl BeltType {
+    pub const VALUE: Self = Self { weight: false };
+    pub const WEIGHT: Self = Self { weight: true };
+}
+
+impl DensityFunctionType for BeltType {
+    fn decode(&self, json: &str) -> Result<Arc<dyn DensityFunction>, String> {
+        let (belt, axis) = Belt::decode(json)?;
+        let (lo, hi) = belt.segments.iter().fold((0.0f32, 0.0f32), |(lo, hi), s| {
+            (lo.min(s.point[axis]), hi.max(s.point[axis]))
+        });
+        Ok(Arc::new(BeltNode { belt, axis, weight: self.weight, range: [lo, hi] }))
+    }
+}
+
+struct BeltNode {
+    belt: Belt,
+    axis: usize,
+    weight: bool,
+    range: [f32; 2],
+}
+
+impl BeltNode {
+    fn value(&self, x: i32) -> f32 {
+        let (v, w) = self.belt.at(self.axis, x);
+        if self.weight { w } else { v }
+    }
+}
+
+impl DensityFunction for BeltNode {
+    fn range(&self) -> [f32; 2] {
+        if self.weight { [0.0, NOISE] } else { self.range }
+    }
+
+    fn sample(&self, [x, _, _]: [i32; 3], _: i64) -> f32 {
+        self.value(x)
+    }
+
+    fn fill(&self, origin: [i32; 3], step: [i32; 3], count: [usize; 3], _: i64, out: &mut [f32]) {
+        // y fastest, then x, then z; the value depends on x alone.
+        let column = count[1];
+        let mut index = 0;
+        for _ in 0..count[2] {
+            for i in 0..count[0] {
+                let x = origin[0].wrapping_add((i as i32).wrapping_mul(step[0]));
+                let v = self.value(x);
+                out[index..index + column].fill(v);
+                index += column;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small stand-in for the vanilla table: a few biomes in distinct boxes.
+    fn table() -> Vec<Entry> {
+        let e = |biome: &str, t: [f32; 2], h: [f32; 2], c: [f32; 2], depth: [f32; 2]| Entry {
+            biome: biome.into(),
+            ranges: [t, h, c, [-1.0, 1.0], [-1.0, 1.0]],
+            depth,
+            offset: 0.0,
+        };
+        vec![
+            e("minecraft:frozen_ocean", [-1.0, -0.45], [-1.0, 1.0], [-1.0, -0.2], [0.0, 0.0]),
+            e("minecraft:snowy_plains", [-1.0, -0.45], [-1.0, 1.0], [-0.2, 1.0], [0.0, 0.0]),
+            e("minecraft:ocean", [-0.45, 0.55], [-1.0, 1.0], [-1.0, -0.2], [0.0, 0.0]),
+            e("minecraft:plains", [-0.45, 0.2], [-1.0, 0.3], [-0.2, 1.0], [0.0, 0.0]),
+            e("minecraft:forest", [-0.45, 0.2], [0.3, 0.7], [-0.2, 1.0], [0.0, 0.0]),
+            e("minecraft:jungle", [0.2, 0.55], [0.3, 1.0], [-0.2, 1.0], [0.0, 0.0]),
+            e("minecraft:savanna", [0.2, 0.55], [-1.0, 0.3], [-0.2, 1.0], [0.0, 0.0]),
+            e("minecraft:desert", [0.55, 1.0], [-1.0, 1.0], [-0.2, 1.0], [0.0, 0.0]),
+            e("minecraft:warm_ocean", [0.55, 1.0], [-1.0, 1.0], [-1.0, -0.2], [0.0, 0.0]),
+            e("minecraft:lush_caves", [-1.0, 1.0], [0.7, 1.0], [-1.0, 1.0], [0.2, 0.9]),
+            e("minecraft:dripstone_caves", [-1.0, 1.0], [-1.0, 1.0], [0.8, 1.0], [0.2, 0.9]),
+        ]
+    }
+
+    #[test]
+    fn every_always_biome_gets_its_core_and_caves_ride_on_their_land() {
+        let table = table();
+        for size in [8192, 16384, 32768] {
+            for seed in [0i64, 1, 97, -5, 123_456_789] {
+                let belt = Belt::plan(&table, &RingOptions::default(), size, seed);
+                assert_eq!(belt.segments.len(), 9, "surface biomes");
+                assert!(belt.unplaced.is_empty(), "{:?}", belt.unplaced);
+                let audit = belt.audit(&table);
+                assert!(audit.iter().all(|(_, ok)| *ok), "{size} {seed}: {audit:?}");
+                assert!(audit.iter().any(|(b, _)| b == "minecraft:lush_caves"));
+                // Segments tile the ring.
+                let total: i32 = belt.segments.iter().map(|s| s.len).sum();
+                assert_eq!(total, size);
+                for s in &belt.segments {
+                    assert_eq!(belt.at(0, s.centre()), (s.point[0], 0.0));
+                    assert_eq!(belt.core_at(s.centre()).map(|c| &c.biome), Some(&s.biome));
+                }
+            }
+        }
+    }
+
+    /// The game's own table, when `RINGWORLD_BIOME_PARAMETERS` points at it (it is Mojang's data,
+    /// so it isn't in this repository): every ✓ biome checks out for many seeds and the three sizes.
+    #[test]
+    fn the_games_table_checks_out() {
+        let Ok(path) = std::env::var("RINGWORLD_BIOME_PARAMETERS") else { return };
+        let table = parse_table(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut dry = RingOptions::default();
+        for b in ["minecraft:desert", "minecraft:badlands", "minecraft:eroded_badlands"] {
+            dry.set_biome(b, Tri::Never);
+        }
+        for opts in [RingOptions::default(), dry] {
+            let used = filtered(&table, &opts).unwrap_or_else(|| table.clone());
+            for size in [8192, 16384, 32768] {
+                for seed in 0..20i64 {
+                    let belt = Belt::plan(&used, &opts, size, seed * 7919 - 3);
+                    let audit = belt.audit(&used);
+                    let bad: Vec<_> = audit.iter().filter(|(_, ok)| !ok).collect();
+
+                    assert!(bad.is_empty(), "{size} {seed}: {bad:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn never_biomes_leave_the_table_and_the_belt() {
+        let table = table();
+        let mut opts = RingOptions::default();
+        opts.set_biome("minecraft:desert", Tri::Never);
+        opts.set_biome("minecraft:forest", Tri::Chance);
+        let kept = filtered(&table, &opts).unwrap();
+        assert!(kept.iter().all(|e| e.biome != "minecraft:desert"));
+        let belt = Belt::plan(&kept, &opts, 16384, 7);
+        assert!(belt.segment_of("minecraft:desert").is_none());
+        assert!(belt.segment_of("minecraft:forest").is_none());
+        // Everywhere round the ring, with any noise, the desert never comes back.
+        for x in (0..16384).step_by(37) {
+            for noise in [-1.0f32, -0.3, 0.0, 0.4, 1.0] {
+                let point: [f32; 5] = std::array::from_fn(|k| {
+                    let (v, w) = belt.at(k, x);
+                    v + w * noise
+                });
+                assert_ne!(nearest(&kept, &point, 0.0), Some("minecraft:desert"));
+            }
+        }
+        assert!(filtered(&table, &RingOptions::default()).is_none());
+    }
+
+    #[test]
+    fn spawn_goes_to_the_chosen_biome_or_to_land() {
+        let belt = Belt::plan(&table(), &RingOptions::default(), 16384, 5);
+        let jungle = belt.segment_of("minecraft:jungle").unwrap().centre().rem_euclid(16384);
+        assert_eq!(belt.spawn_x(Some("minecraft:jungle"), 1), Some(jungle));
+        for seed in 0..50 {
+            let x = belt.spawn_x(None, seed).unwrap();
+            let core = belt.core_at(x).unwrap();
+            assert!(is_land(&core.biome), "{seed}: {}", core.biome);
+        }
+    }
+
+    #[test]
+    fn the_belt_is_continuous_and_wraps_at_the_seam() {
+        let belt = Belt::plan(&table(), &RingOptions::default(), 8192, 3);
+        for axis in 0..5 {
+            let mut last = belt.at(axis, -1).0;
+            for x in 0..=8192 {
+                let (v, w) = belt.at(axis, x);
+                assert!((v - last).abs() < 0.05, "axis {axis} jumps at {x}: {last} -> {v}");
+                assert!((0.0..=NOISE).contains(&w));
+                last = v;
+            }
+            assert_eq!(belt.at(axis, 5), belt.at(axis, 5 + 8192));
+        }
+    }
+
+    #[test]
+    fn node_json_round_trips() {
+        let belt = Belt::plan(&table(), &RingOptions::default(), 16384, 11);
+        let (back, axis) = Belt::decode(&belt.node_json(VALUE, 2).to_string()).unwrap();
+        assert_eq!(axis, 2);
+        for x in (0..16384).step_by(101) {
+            let (a, b) = (belt.at(2, x), back.at(2, x));
+            assert!((a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6);
+        }
+        let wrapped = belt.wrap(3, serde_json::json!({"type": "minecraft:cache", "input": "x"}));
+        assert_eq!(wrapped["type"], "minecraft:cache");
+        assert_eq!(wrapped["input"]["left"]["left"], "x");
+    }
+
+    #[test]
+    fn the_report_format_parses() {
+        let text = r#"{"biomes":[{"biome":"minecraft:plains","parameters":{"continentalness":[-0.11,0.03],"depth":0.0,"erosion":[-1.0,1.0],"humidity":[-1.0,-0.35],"offset":0.0,"temperature":[-0.45,-0.15],"weirdness":[-1.0,-0.93]}}]}"#;
+        let t = parse_table(text).unwrap();
+        assert_eq!(t[0].biome, "minecraft:plains");
+        assert_eq!(t[0].ranges[2], [-0.11, 0.03]);
+        assert_eq!(t[0].depth, [0.0, 0.0]);
+        assert_eq!(parse_table(&biome_source_json(&t).to_string().replace("multi_noise", "x")).unwrap(), t);
+    }
+}

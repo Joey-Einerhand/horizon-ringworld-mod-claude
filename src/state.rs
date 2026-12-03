@@ -162,6 +162,16 @@ pub mod debug {
         GENERATOR.lock().unwrap().clone()
     }
 
+    /// What the biome belt made of the world last opened (`generator::ring_belt`).
+    static BELT: Mutex<String> = Mutex::new(String::new());
+
+    pub fn set_belt(message: String) {
+        *BELT.lock().unwrap() = message;
+    }
+    pub fn belt() -> String {
+        BELT.lock().unwrap().clone()
+    }
+
     pub fn bump(counter: &AtomicU64, by: u64) {
         counter.fetch_add(by, Ordering::Relaxed);
     }

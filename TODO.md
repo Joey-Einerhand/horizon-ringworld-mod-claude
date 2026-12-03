@@ -186,14 +186,14 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       `biome.<id>=` / `structure.<id>=` lines (non-defaults only). Nothing acts on them until §4.3.
 
 ### 4.3 Making the guarantees happen
-- [ ] **Biome belt:** drive the climate parameters (temperature, humidity, continentalness, erosion,
+- [x] **Biome belt:** drive the climate parameters (temperature, humidity, continentalness, erosion,
       weirdness) as smooth functions of X around the ring (plus variation across the band and noise for natural
       borders), so the path through climate space visits every **✓** biome and avoids the **✗** ones; terrain uses the same
       continentalness/erosion so mountains sit under peak biomes and oceans under ocean biomes. Order cold →
       temperate → warm → hot and back, oceans by matching coasts, rivers between, cave biomes under fitting
       surfaces (deep dark under mountains, lush caves under humid land). Segment length scales with the
       circumference; a minimum area per biome.
-- [ ] **Biome audit** after the ring is sampled: any **✓** biome missing or too small, or a **✗** biome that slipped in, gets painted in before
+- [x] **Biome audit** after the ring is sampled: any **✓** biome missing or too small, or a **✗** biome that slipped in, gets painted in before
       its chunks generate. Shown in `/ringworld biomes`.
 - [ ] **Structure planner:** for each **✓** structure, a deterministic start in a fitting biome segment, **clear
       of the seam and the walls** (fixes §3's village on the wall), saved with the world. Vanilla
@@ -205,10 +205,27 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       so e.g. no desert village appears by chance.
 - [ ] **Structure index:** every structure start (planned and random) recorded with type, box and centre —
       feeds `/ringworld structures` and the atlas's automatic markers (§5.2).
-- [ ] **Spawn:** Random picks a spot on land in any biome (vanilla's spawn search, inside the band); a chosen
+- [x] **Spawn:** Random picks a spot on land in any biome (vanilla's spawn search, inside the band); a chosen
       biome puts spawn near that biome segment's centre.
-- [ ] Unit tests: sample the biome source round the ring for many seeds × the three sizes → every **✓** biome
-      present and no **✗** biome; planned structures inside the band and off the rims.
+- [x] **Belt built and checked in game (2026-12-03), `src/belt.rs`:** the five climate density entries
+      (temperature, vegetation, continents, erosion, ridges) become `belt(x) + weight(x) · vanilla` with two
+      density nodes (`ringworld:belt`, `ringworld:belt_weight`); terrain reads the same entries. One segment
+      per ✓ surface biome (rivers, beaches and shores half length), ordered by temperature band and
+      continentalness, laid out up-and-back so the seam joins like the rest; a seed turns where it starts.
+      Each segment's middle 45 % is its **core**: a climate point inside that biome's entry of the game's
+      parameter table and no noise, so the biome fills the whole band there; between cores the belt eases
+      over and vanilla's noise returns (up to 0.35), so borders wander and 🎲 biomes turn up. ✓ caves ride on
+      a land segment whose point is inside both entries (the three fixed pairs, and any other cave such as
+      Sulfur Caves on the land that overlaps it most). ✗ biomes are taken out of the Overworld's biome table
+      (an inline multi-noise stem), so a neighbour fills in; `/locate biome` finds none. The audit is
+      exact rather than a repaint: `/ringworld biomes` lists the segments and checks each ✓ biome (and cave)
+      at its core. Spawn: the chosen biome's core, or for Random a land segment's core picked by the seed
+      (the first test spawn landed in the sea and drowned). Rings made before the options keep vanilla's
+      climate.
+- [~] Unit tests: sample the biome source round the ring for many seeds × the three sizes → every **✓** biome
+      present and no **✗** biome; planned structures inside the band and off the rims. Biome half done
+      (`belt::tests`; with `RINGWORLD_BIOME_PARAMETERS=<resources>/biome-parameters/overworld.json` they also
+      check the game's own table, 20 seeds × 3 sizes).
 
 ### Decided (2026-12-03)
 - Biomes and structures use the three-way box (✓ always / 🎲 by chance / ✗ never); defaults as above.
