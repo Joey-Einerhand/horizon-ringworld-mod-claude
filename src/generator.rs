@@ -518,16 +518,23 @@ fn world_ring(world_root: &Path) -> Result<Option<RingWorldSettings>, String> {
         return Ok(None);
     }
     let config: RingWorldConfig = state::config().map_err(|e| e.to_string())?;
-    if crate::preset::new_world(Some(world_root)).is_none() {
+    let Some(options) = crate::preset::new_world(Some(world_root)) else {
         return Ok(None);
-    }
-    config.validate_new_world().map_err(|e| e.to_string())?;
+    };
+    let chosen = crate::preset::options_for(&config, options.as_deref());
+    crate::ring::report::validate_new_world_layout(
+        chosen.width,
+        chosen.circumference,
+        chosen.wall_height,
+        config.wall_style.thickness_blocks(),
+    )
+    .map_err(|e| e.to_string())?;
     // The seed only patterns the rim's material, which the generator does not read.
     RingWorldSettings::for_new_world(
-        config.width_blocks,
-        config.circumference_blocks,
+        chosen.width,
+        chosen.circumference,
         0,
-        config.wall_height_blocks,
+        chosen.wall_height,
         config.wall_style,
         config.generation,
     )

@@ -14,10 +14,11 @@ use mod_api::{
     HostBlockStates, HostSide, LevelLoadEvent, PlayerLoggedInEvent, RegisterCommandsEvent,
     RegisterConfigsEvent, Registrar, RegistrationContext, RunModCommandEvent, ServerHost,
     ServerStartedEvent, ServerStoppedEvent, ServerTickEvent, ServerTickPhase, StateConstraint,
-    StatePredicate, Tag, Text,
+    StatePredicate, Tag, Text, PresetEditor, RegisterPresetEditorsEvent,
 };
 
 pub mod atlas;
+pub mod create;
 pub mod generator;
 pub mod preset;
 pub mod ring;
@@ -168,8 +169,21 @@ impl Hooks for Mod {
         }
     }
 
+    /// Customize on the Ringworld world type opens the mod's options screen.
+    fn register_preset_editors(
+        &self,
+        _: &RegistrationContext,
+        event: &mut RegisterPresetEditorsEvent<'_>,
+    ) {
+        event.editors.push(PresetEditor {
+            preset: preset::ID.into(),
+            screen: create::options::SCREEN.into(),
+        });
+    }
+
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         let mouse = event.screen.mouse;
+        create::screen::render(host, &mut *event.draw, event.screen.id, event.screen.rect, mouse);
         if atlas::client::is_inventory(event.screen.id) {
             atlas::client::draw_inventory_button(host, &mut *event.draw, event.screen.rect, mouse);
         }
@@ -182,6 +196,11 @@ impl Hooks for Mod {
         event: &mut ScreenMouseButtonPressedPreEvent<'_>,
     ) -> Flow {
         let at = event.screen.mouse;
+        if create::screen::mouse_pressed(host, event.screen.id, event.screen.rect, at, event.button)
+            == Flow::Cancel
+        {
+            return Flow::Cancel;
+        }
         if atlas::client::is_inventory(event.screen.id)
             && event.button == 0
             && atlas::client::inventory_button_hit(event.screen.rect, at)
@@ -197,6 +216,9 @@ impl Hooks for Mod {
         host: &dyn ClientHost,
         event: &mut ScreenMouseButtonReleasedPreEvent<'_>,
     ) -> Flow {
+        if create::screen::mouse_released(host, event.screen.id) == Flow::Cancel {
+            return Flow::Cancel;
+        }
         atlas::client::CLIENT.mouse_released(host, event.screen.mouse, event.button)
     }
 
@@ -205,6 +227,11 @@ impl Hooks for Mod {
         host: &dyn ClientHost,
         event: &mut ScreenMouseDraggedPreEvent<'_>,
     ) -> Flow {
+        if create::screen::mouse_dragged(host, event.screen.id, event.screen.rect, event.screen.mouse)
+            == Flow::Cancel
+        {
+            return Flow::Cancel;
+        }
         atlas::client::CLIENT.mouse_dragged(host, event.screen.mouse, event.button, event.delta)
     }
 
@@ -213,6 +240,11 @@ impl Hooks for Mod {
         host: &dyn ClientHost,
         event: &mut ScreenMouseScrolledPreEvent<'_>,
     ) -> Flow {
+        if create::screen::mouse_scrolled(host, event.screen.id, event.screen.rect, event.scroll)
+            == Flow::Cancel
+        {
+            return Flow::Cancel;
+        }
         atlas::client::CLIENT.mouse_scrolled(host, event.scroll)
     }
 
@@ -221,6 +253,9 @@ impl Hooks for Mod {
         host: &dyn ClientHost,
         event: &mut ScreenKeyPressedPreEvent<'_>,
     ) -> Flow {
+        if create::screen::key_pressed(host, event.screen.id, event.key) == Flow::Cancel {
+            return Flow::Cancel;
+        }
         atlas::client::CLIENT.key_pressed(host, event.key, event.modifiers)
     }
 
@@ -459,27 +494,38 @@ fn create_world_settings(host: &mut dyn ServerHost) -> state::World {
         Ok(config) => config,
         Err(error) => return state::World::Failed(format!("config/ringworld.properties: {error}")),
     };
-    if crate::preset::new_world(None).is_none() {
+    let Some(options) = crate::preset::new_world(None) else {
         return state::World::NotARing;
-    }
+    };
     let made = (|| -> Result<RingWorldSettings, RingError> {
-        config.validate_new_world()?;
+        let chosen = crate::preset::options_for(&config, options.as_deref());
+        ring::report::validate_new_world_layout(
+            chosen.width,
+            chosen.circumference,
+            chosen.wall_height,
+            config.wall_style.thickness_blocks(),
+        )?;
         let seed = host
             .level(OVERWORLD)
             .and_then(|level| level.seed(&*host))
             .ok_or_else(|| RingError::new("the Overworld has no seed yet"))?;
         let settings = RingWorldSettings::for_new_world(
-            config.width_blocks,
-            config.circumference_blocks,
+            chosen.width,
+            chosen.circumference,
             seed,
-            config.wall_height_blocks,
+            chosen.wall_height,
             config.wall_style,
             config.generation,
         )?;
-        let path = ConfigPath::new(persist::FILE).map_err(|e| RingError::new(format!("{e:?}")))?;
-        host.world_data_files()
-            .write(&path, persist::encode(&settings).as_bytes())
-            .map_err(|e| RingError::new(format!("could not save the ring settings: {e:?}")))?;
+        let save = |name: &str, text: &str| -> Result<(), RingError> {
+            let path = ConfigPath::new(name).map_err(|e| RingError::new(format!("{e:?}")))?;
+            host.world_data_files()
+                .write(&path, text.as_bytes())
+                .map_err(|e| RingError::new(format!("could not save {name}: {e:?}")))
+        };
+        save(persist::FILE, &persist::encode(&settings))?;
+        // The options it was made with (spawn biome, river…), fixed from now on.
+        save(crate::preset::OPTIONS_FILE, &chosen.encode())?;
         Ok(settings)
     })();
     match made {

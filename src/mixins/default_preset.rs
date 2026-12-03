@@ -5,6 +5,12 @@ fn ring_default_preset(game: &mut Game<'_>) {
     use horizon_client::title::Mode;
     use std::sync::atomic::{AtomicBool, Ordering};
     static DONE: AtomicBool = AtomicBool::new(false);
+    // The options screen's spawn biome list: the game's biome names, once.
+    if !mod_ringworld::create::screen::biomes_known() {
+        mod_ringworld::create::screen::set_biomes(
+            game.res.biomes().registry_order().into_iter().map(|name| name.to_string()),
+        );
+    }
     let Some(title) = game.title.as_mut() else {
         return;
     };

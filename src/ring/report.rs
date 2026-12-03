@@ -205,8 +205,10 @@ impl DimensionReport {
         let atlas_cells = atlas_columns * atlas_rows;
         let atlas_bytes = atlas_cells * ATLAS_ESTIMATED_BYTES_PER_CELL;
         let cost = CostEstimate::estimate(&geometry, atlas_sample_step)?;
+        // RingWorld's block-per-cell terrain atlas capped rings here; this mod's Atlas samples
+        // 8-block cells, so a bigger ring only warns.
         if atlas_cells > MAX_ATLAS_CELLS {
-            errors.push(atlas_limit_message(atlas_cells));
+            warnings.push(atlas_limit_message(atlas_cells));
         } else if atlas_cells > WARN_ATLAS_CELLS {
             warnings.push(format!(
                 "terrain atlas requires {atlas_cells} cells (approximately {atlas_bytes} raw bytes)"
@@ -400,9 +402,9 @@ mod tests {
         // Rims eat the band: 64 interior blocks are allowed, 62 are not.
         assert!(validate_new_world_layout(128, 16_384, 160, 32).is_ok());
         assert!(validate_new_world_layout(128, 16_384, 160, 33).is_err());
-        // Past the atlas cap.
-        let err = validate_new_world_layout(1_024, 32_768, 160, 5).unwrap_err();
-        assert!(err.message().contains("Max Atlas Size"), "{err}");
+        // Past RingWorld's atlas cap: only a warning now.
+        let big = validate_new_world_layout(1_024, 32_768, 160, 5).unwrap();
+        assert!(big.warnings.iter().any(|w| w.contains("Max Atlas Size")));
     }
 
     #[test]

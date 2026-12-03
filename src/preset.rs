@@ -55,3 +55,25 @@ fn server_level_type() -> Option<String> {
         (key.trim() == "level-type").then(|| value.trim().replace(r"\:", ":"))
     })
 }
+
+/// The new world's options: the options screen's, or (a dedicated server, which has no screen) the
+/// sizes in `config/ringworld.properties`.
+pub fn options_for(
+    config: &crate::ring::config::RingWorldConfig,
+    options: Option<&str>,
+) -> crate::create::options::RingOptions {
+    use crate::create::options::{RingOptions, Size};
+    match options {
+        Some(text) => RingOptions::decode(text),
+        None => RingOptions {
+            size: Size::Custom,
+            circumference: config.circumference_blocks,
+            width: config.width_blocks,
+            wall_height: config.wall_height_blocks,
+            ..RingOptions::default()
+        },
+    }
+}
+
+/// Where a ring world keeps the options it was made with (beside `settings.properties`).
+pub const OPTIONS_FILE: &str = "options.properties";

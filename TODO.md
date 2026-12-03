@@ -20,7 +20,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
   (every mixin early-outs when the level isn't a ring).
 - **Coordinates:** X wraps with period C (the circumference), Z runs across the band (−W/2 … W/2−1), Y is
   vanilla. Gravity stays vanilla; the curve overhead is drawn, not simulated.
-- **Default ring:** 16384 × 256, walls 213 high from the world's bottom (top at Y 149) — the ring we have
+- **Default ring:** 16384 × 256, walls 213 high from the world's bottom (top block at Y 148) — the ring we have
   built and tested with. **The wall's blocks
   stay as they are now** (no palette or pattern choices); its height is an option (§4.2).
 - **Building outside the band is allowed** (2026-11-26).
@@ -116,7 +116,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
 - [~] Dedicated servers: `level-type=ringworld:ringworld` in `server.properties` (Horizon's server records no
       data-pack preset, so the mod reads the key itself). Not yet run: needs a server folder with the EULA
       accepted.
-- [ ] A **Customize** button beside World Type opens the Ringworld options (§4.2), drawn by the mod over the
+- [x] A **Customize** button beside World Type opens the Ringworld options (§4.2), drawn by the mod over the
       Create World screen (screen hooks on `world_create`, as the atlas draws its own screen). The choices are
       written to the new world's `settings.properties` at creation and are fixed afterwards.
 
@@ -130,11 +130,19 @@ Every slider has a **mark at its default**, and every option's default is writte
 | Ring size | presets | **Default** | Small 8192 × 128 (half of Default each way) · **Default 16384 × 256** · Large 32768 × 512 (double each way) · Custom |
 | Circumference (Custom) | slider + number | 16384 | 2048 … 65536, multiples of 16 |
 | Width (Custom) | slider + number | 256 | 128 … 1024, multiples of 16 |
-| Wall height | slider | **213** (top at Y 149) | 128 … 376 blocks from the world's bottom (top at Y 64 … 312; 376 keeps the clouds 8 above the wall, under Y 320) |
+| Wall height | slider | **213** (top block at Y 148) | 128 … 376 blocks from the world's bottom (top block at Y 63 … 311; 376 keeps the clouds 8 above the wall, under Y 320) |
 | Spawn biome | dropdown | **Random** | Random, or any biome set to ✓ |
 | Ring river | toggle | **Off** | one continuous river all the way round the band; nothing else depends on it |
 
-- [ ] **Size preview** beside the Ring options, updated live as sizes change: a 2D drawing to scale — the ring
+- [x] **Ring options built and checked in game (2026-12-03):** size buttons (chosen one framed), sliders with
+      gold default marks (circumference on a log scale in steps of 256, width in 16s held under what the
+      circumference allows, wall height), spawn biome list (Random + the game's Overworld biomes), ring river
+      toggle (stored; no river yet), Reset to defaults, hover text with each default. Choices go into the
+      Overworld stem (`ringworld:options`), so Done keeps and Cancel drops them; the new world is made at the
+      chosen size and keeps them in `horizon-mod-data/ringworld/options.properties`. A 24320 × 768 custom
+      ring with Cherry Grove spawn came out as chosen. RingWorld's terrain-atlas size cap (16.7 M one-block
+      cells) is only a warning now: this mod's Atlas samples 8-block cells.
+- [x] **Size preview** beside the Ring options, updated live as sizes change: a 2D drawing to scale — the ring
       seen from the side (a circle with its diameter) and the band's cross-section (width, wall height, floor)
       — so nothing has to render the whole ring. Under it: radius, lap time on foot, band area, and a warning
       when the ring is too small for the **✓** biomes (§4.3).
@@ -199,7 +207,7 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
 - The options are fixed once the world is made (the layout is baked into its chunks).
 - Igloos are their own box and stay ✓ with the snowy village ✗.
 - Size presets are built from Default (16384 × 256): Small half, Large double each way; wall height defaults
-  to 213 (top at Y 149) at every size.
+  to 213 (top block at Y 148) at every size.
 - Ringworld is selected by default on Create New World.
 - Reset to defaults button; default marks on sliders; defaults written down for every option.
 - 2D size preview while editing sizes; 3D atlas-style seed preview.
