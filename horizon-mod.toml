@@ -1,7 +1,7 @@
 id = "ringworld"
 name = "RingWorld"
 version = "0.1.0"
-description = "Turns the Overworld into a ringworld: a wrapping band you can see curving overhead. Port of Delaser/RingWorld, plus biome belt, atlas, teleport pads and local weather."
+description = "Turns the Overworld into a ringworld: a wrapping, walled band you can see curving overhead, with an atlas of the whole ring."
 authors = ["Joey Einerhand"]
 # A native mod: Rust in src/, compiled by the launcher against the game build [native] pins, beside data/ and assets/.
 api = "0.2"
