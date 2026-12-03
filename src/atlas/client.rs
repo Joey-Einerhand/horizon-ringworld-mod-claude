@@ -18,11 +18,11 @@ const SCREEN: &str = crate::MOD_ID;
 /// The sprite every face is drawn with, tinted by its colour.
 const SPRITE: &str = "minecraft:block/white_concrete";
 /// The walls' panels and the hull's ribs (`assets/ringworld/textures/block/`), laid over them in
-/// tiles of `WALL_TILE` blocks along the ring.
+/// tiles sized so a texel is about a GUI pixel (`WALL_TEXELS`).
 const WALL_SPRITE: &str = "ringworld:block/atlas_wall";
 const HULL_SPRITE: &str = "ringworld:block/atlas_hull";
-/// The wall texture's tile at the closest zoom, in blocks; it grows as the view zooms out.
-const WALL_TILE: f32 = 512.0;
+/// The wall texture's size in texels: its tile spans as many GUI pixels.
+const WALL_TEXELS: f32 = 256.0;
 /// Faces per scene: the game draws at most 4,096 textured faces in one.
 const PER_SCENE: usize = 4000;
 /// Height of the button band, GUI pixels.
@@ -208,11 +208,14 @@ impl Screen {
         });
     }
 
-    /// The camera back to how the screen first opens it (the zoom and the band's turn stay).
+    /// The camera back to its standard aim (the zoom and the band's turn stay): the opening turn
+    /// zoomed out, nearly face on zoomed in.
     fn reset_view(&mut self) {
-        self.yaw = view::START_YAW;
+        let t = self.zoom.clamp(0.0, 1.0);
+        let ease = t * t * (3.0 - 2.0 * t);
+        self.yaw = view::START_YAW + (view::ZOOM_YAW - view::START_YAW) * ease;
         self.pitch = view::START_PITCH;
-        self.focus = view::start_focus();
+        self.focus = view::focus_for(self.yaw, self.pitch);
         self.pan = [0.0; 2];
     }
 
@@ -765,8 +768,8 @@ fn find_self(host: &dyn ClientHost, s: &mut Screen) {
     let (Some(ring), Some(pos)) = (map::ring(), player_block(host)) else {
         return;
     };
-    s.reset_view();
     s.zoom = 1.0;
+    s.reset_view();
     s.spin = (s.focus - ring.angle(pos[0] as f32 + 0.5)).rem_euclid(TAU);
 }
 
@@ -834,12 +837,12 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
     let radius_of = |y: f32| r - (y + 1.0 - view::FLOOR_Y);
     // The wall texture's tile, in blocks each way, by the zoom: its panels stay a handful of pixels
     // across (busier zoomed out, calmer zoomed in), a power of two so tiles meet at every zoom.
-    let close = (cam.rect[2] - cam.rect[0]).max(1.0) / (c / 5.0);
-    let tile = (WALL_TILE * (close / cam.scale).sqrt())
+    // About one texel a GUI pixel, so the bricks stay crisp pixel art at every zoom.
+    let tile = (WALL_TEXELS / cam.scale)
         .log2()
         .round()
         .exp2()
-        .clamp(128.0, 4096.0)
+        .clamp(128.0, 16384.0)
         .max(step_x);
     let r_top = radius_of(ring.wall_top - 1.0);
     let u_of = |x: f32| {

@@ -135,7 +135,12 @@ impl Camera {
 
 /// Zoomed in, the focus point sits this far off the box's middle (a fraction of its width and
 /// height), so the band sweeps across the screen and more of the ring shows.
-pub const SIDE_OFFSET: [f32; 2] = [-0.16, 0.14];
+pub const SIDE_OFFSET: [f32; 2] = [0.0, 0.24];
+/// The turn the zoomed-in view takes (Find self, Reset view zoomed in): nearly face on, so the
+/// bottom of the wheel sweeps across the screen and rises at both ends.
+pub const ZOOM_YAW: f32 = 8.0;
+/// How much of the circumference the closest zoom fits across the box.
+pub const CLOSE_FRACTION: f32 = 1.0 / 3.0;
 
 /// The view: `zoom` 0 shows the whole ring, 1 about a fifth of it. Zoomed in, the camera centres
 /// on the band at angle `focus` (spin included), which doesn't move as the view turns, so turning
@@ -170,8 +175,8 @@ pub fn camera(
         }
     }
     let whole = (w / span_x).min(h / span_y) * 0.9;
-    // Closest: a fifth of the circumference across the box.
-    let close = w / (ring.circumference / 5.0);
+    // Closest: a third of the circumference across the box.
+    let close = w / (ring.circumference * CLOSE_FRACTION);
     let t = zoom.clamp(0.0, 1.0);
     let scale = whole * (close / whole).powf(t);
     let mut cam = Camera {
@@ -199,10 +204,15 @@ pub fn camera(
 
 /// The angle of the far side as the opening view sees it: where the focus starts.
 pub fn start_focus() -> f32 {
+    focus_for(START_YAW, START_PITCH)
+}
+
+/// The far side's angle seen from `yaw` and `pitch`.
+pub fn focus_for(yaw: f32, pitch: f32) -> f32 {
     Camera {
         center: [0.0; 3],
-        yaw: START_YAW,
-        pitch: START_PITCH,
+        yaw,
+        pitch,
         scale: 1.0,
         rect: [0.0; 4],
     }
@@ -266,10 +276,10 @@ mod tests {
     }
 
     #[test]
-    fn the_closest_zoom_shows_about_a_fifth_of_the_ring_across() {
+    fn the_closest_zoom_shows_about_a_third_of_the_ring_across() {
         let r = ring();
         let cam = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 1.0, start_focus(), [0.0; 2]);
-        assert!((cam.scale * r.circumference / 5.0 - 480.0).abs() < 1.0);
+        assert!((cam.scale * r.circumference / 3.0 - 480.0).abs() < 1.0);
         let whole = camera(&r, [0.0, 0.0, 480.0, 270.0], START_YAW, START_PITCH, 0.0, start_focus(), [0.0; 2]);
         assert!(whole.scale * 2.0 * r.radius() < 480.0);
     }
