@@ -17,6 +17,11 @@ pub const KEY: &str = "atlas";
 const SCREEN: &str = crate::MOD_ID;
 /// The sprite every face is drawn with, tinted by its colour.
 const SPRITE: &str = "minecraft:block/white_concrete";
+/// The walls' panels and the hull's ribs (`assets/ringworld/textures/block/`), laid over them in
+/// tiles of `WALL_TILE` blocks along the ring.
+const WALL_SPRITE: &str = "ringworld:block/atlas_wall";
+const HULL_SPRITE: &str = "ringworld:block/atlas_hull";
+const WALL_TILE: f32 = 256.0;
 /// Faces per scene: the game draws at most 4,096 textured faces in one.
 const PER_SCENE: usize = 4000;
 /// Height of the button band, GUI pixels.
@@ -175,7 +180,7 @@ impl Screen {
         let c = self.confirming || self.merge.is_some();
         let linked = LINKED.lock().unwrap().len() > 1;
         if let Some(b) = self.widgets.button_mut(self.unlink) {
-            b.rect = show(!c && linked, [w - 68.0, y, 60.0, BUTTON_H]);
+            b.rect = show(!c && linked, [w - 150.0, y, 60.0, BUTTON_H]);
         }
         let m = self.merge.as_ref().map(|d| (d.take, d.keep_duplicates));
         let (px, py) = (mid - 110.0, (h - BAND_H) / 2.0 - 30.0);
@@ -226,7 +231,8 @@ impl Screen {
     }
 
     fn rect(&self) -> [f32; 4] {
-        [0.0, 0.0, self.width, self.height - BAND_H]
+        // The whole screen: the map shows through the button band.
+        [0.0, 0.0, self.width, self.height]
     }
 
     fn camera(&self, ring: &Ring) -> Camera {
@@ -338,6 +344,9 @@ impl Client {
 
     pub fn mouse_pressed(&self, host: &dyn ClientHost, at: [f32; 2], button: i32, mods: u32) -> Flow {
         let out = self.with(host, |s| {
+            if button == 0 && !s.confirming && s.merge.is_none() && toggle_hit(s.width, s.height, at) {
+                return Flow::Cancel;
+            }
             let outcome = s.widgets.mouse_pressed(host, at, button, mods);
             if outcome.handled() {
                 self.act(host, s, outcome);
@@ -618,11 +627,53 @@ fn band_at(ring: &Ring, cam: &Camera, spin: f32, at: [f32; 2]) -> Option<[i32; 3
 /// A marker's spot on the screen, when its side of the band faces the viewer.
 fn marker_screen(ring: &Ring, cam: &Camera, spin: f32, pos: [i32; 3]) -> Option<[f32; 2]> {
     let x = pos[0] as f32 + 0.5;
-    if !cam.inner_faces_viewer(ring.angle(x) + spin) {
-        return None;
-    }
     let p = cam.project(ring.point(x, pos[1] as f32 + 1.0, pos[2] as f32 + 0.5, spin));
     Some([p[0], p[1]])
+}
+
+/// Whether the band at world X faces the viewer (else a marker there is behind the ring's hull,
+/// and drawn fainter).
+fn facing(ring: &Ring, cam: &Camera, spin: f32, x: f32) -> bool {
+    cam.inner_faces_viewer(ring.angle(x) + spin)
+}
+
+/// What the screen's corner checkboxes show.
+static SHOW_MARKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static SHOW_PLAYER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The two checkboxes in the band's right corner: their boxes and labels.
+fn toggle_rects(w: f32, h: f32) -> [([f32; 4], &'static str, &'static std::sync::atomic::AtomicBool); 2] {
+    let x = w - 80.0;
+    let y = h - BAND_H + 4.0;
+    [
+        ([x, y, 9.0, 9.0], "Markers", &SHOW_MARKERS),
+        ([x, y + 13.0, 9.0, 9.0], "Player", &SHOW_PLAYER),
+    ]
+}
+
+fn draw_toggles(draw: &mut dyn DrawContext, w: f32, h: f32, mouse: [f32; 2]) {
+    use std::sync::atomic::Ordering;
+    for (r, label, flag) in toggle_rects(w, h) {
+        let hover = mouse[0] >= r[0] && mouse[0] < r[0] + 70.0 && mouse[1] >= r[1] && mouse[1] < r[1] + r[3];
+        draw.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], if hover { 0xFFFFFFFF } else { 0xFF404048 });
+        draw.fill(r, 0xFF16161A);
+        if flag.load(Ordering::Relaxed) {
+            draw.fill([r[0] + 2.0, r[1] + 2.0, r[2] - 4.0, r[3] - 4.0], 0xFF7FE8A0);
+        }
+        draw.text(label, [r[0] + 13.0, r[1] + 1.0], 0xFF202024, false);
+    }
+}
+
+/// A click on a corner checkbox (its box or label) flips it.
+fn toggle_hit(w: f32, h: f32, at: [f32; 2]) -> bool {
+    use std::sync::atomic::Ordering;
+    for (r, _, flag) in toggle_rects(w, h) {
+        if at[0] >= r[0] - 1.0 && at[0] < r[0] + 70.0 && at[1] >= r[1] - 2.0 && at[1] < r[1] + r[3] + 2.0 {
+            flag.fetch_xor(true, Ordering::Relaxed);
+            return true;
+        }
+    }
+    false
 }
 
 fn player_pos(host: &dyn ClientHost) -> Option<[f64; 3]> {
@@ -650,6 +701,21 @@ struct Face {
     argb: u32,
     /// Where it is round the ring, for sorting into scenes.
     angle: f32,
+    sprite: &'static str,
+    uv: [[f32; 2]; 4],
+}
+
+impl Face {
+    /// A face of one colour.
+    fn plain(corners: [[f32; 3]; 4], argb: u32, angle: f32) -> Self {
+        Self {
+            corners,
+            argb,
+            angle,
+            sprite: SPRITE,
+            uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        }
+    }
 }
 
 fn shade(argb: u32, f: f32) -> u32 {
@@ -657,8 +723,9 @@ fn shade(argb: u32, f: f32) -> u32 {
     (argb & 0xFF00_0000) | c(16) | c(8) | c(0)
 }
 
-/// The ring's faces for this view: the hull, and the band's columns (walls included, from the map)
-/// at a step fit for the zoom.
+/// The ring's faces for this view: the hull, the walls (a panelled texture over them, so they read
+/// as detailed as the real wall without a face per block) and the band's columns at a step fit for
+/// the zoom.
 fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face> {
     let mut out = Vec::new();
     let r = ring.radius();
@@ -688,9 +755,17 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
     };
     let height = |x: f32, z: f32| grid.map_or(64.0, |g| g.height_at(x, z) as f32);
     let colour = |x: f32, z: f32| grid.map_or(0xFF7FB238, |g| g.colour_at(x, z));
-    let hull = 0xFF8C8C94;
     let ro = r + view::HULL_DEPTH;
     let radius_of = |y: f32| r - (y + 1.0 - view::FLOOR_Y);
+    // The wall texture: one tile is WALL_TILE blocks along the ring and spans the wall's whole face
+    // from its top to the hull's underside.
+    let r_top = radius_of(ring.wall_top - 1.0);
+    let v_of = |rr: f32| ((rr - r_top) / (ro - r_top)).clamp(0.0, 1.0);
+    let u_of = |x: f32| {
+        let u0 = x.rem_euclid(WALL_TILE) / WALL_TILE;
+        (u0, (u0 + step_x / WALL_TILE).min(1.0))
+    };
+    let is_wall = |z: f32| z < z0 + ring.thickness || z > z1 - ring.thickness;
     for i in 0..n {
         let xa = i as f32 * step_x;
         let xb = xa + step_x;
@@ -700,7 +775,8 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
         if !in_view(mid) {
             continue;
         }
-        // Hull: the outer face.
+        let (u0, u1) = u_of(xa);
+        // Hull: the outer face, ribbed.
         out.push(Face {
             corners: [
                 ring.polar(a0, ro, z0),
@@ -708,11 +784,13 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
                 ring.polar(a1, ro, z1),
                 ring.polar(a0, ro, z1),
             ],
-            argb: hull,
+            argb: 0xFFFFFFFF,
             angle: mid,
+            sprite: HULL_SPRITE,
+            uv: [[u0, 0.0], [u1, 0.0], [u1, 1.0], [u0, 1.0]],
         });
         let xc = xa + step_x / 2.0;
-        // The band's edges: from the hull up to the edge column's top (the wall's outer face).
+        // The walls' outer faces: from the hull up to the edge column's top.
         for (z, zc) in [(z0, z0 + dz / 2.0), (z1, z1 - dz / 2.0)] {
             let top = radius_of(height(xc, zc));
             out.push(Face {
@@ -722,8 +800,10 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
                     ring.polar(a1, top, z),
                     ring.polar(a0, top, z),
                 ],
-                argb: shade(colour(xc, zc), 0.6),
+                argb: 0xFFC8C8CC,
                 angle: mid,
+                sprite: WALL_SPRITE,
+                uv: [[u0, v_of(ro)], [u1, v_of(ro)], [u1, v_of(top)], [u0, v_of(top)]],
             });
         }
         if !cam.inner_faces_viewer(mid) {
@@ -735,50 +815,79 @@ fn faces(ring: &Ring, cam: &Camera, spin: f32, grid: Option<&Grid>) -> Vec<Face>
             let zc = (za + zb) / 2.0;
             let y = height(xc, zc);
             let ry = radius_of(y);
+            let wall = is_wall(zc);
             let argb = colour(xc, zc);
-            out.push(Face {
-                corners: [
-                    ring.polar(a0, ry, za),
-                    ring.polar(a1, ry, za),
-                    ring.polar(a1, ry, zb),
-                    ring.polar(a0, ry, zb),
-                ],
-                argb,
-                angle: mid,
+            out.push(if wall {
+                // A wall's top: the same panels, seen from above.
+                let (va, vb) = (
+                    (za - z0).rem_euclid(WALL_TILE) / WALL_TILE,
+                    ((za - z0).rem_euclid(WALL_TILE) + dz) / WALL_TILE,
+                );
+                Face {
+                    corners: [
+                        ring.polar(a0, ry, za),
+                        ring.polar(a1, ry, za),
+                        ring.polar(a1, ry, zb),
+                        ring.polar(a0, ry, zb),
+                    ],
+                    argb: 0xFFE6E6EA,
+                    angle: mid,
+                    sprite: WALL_SPRITE,
+                    uv: [[u0, va], [u1, va], [u1, vb.min(1.0)], [u0, vb.min(1.0)]],
+                }
+            } else {
+                Face::plain(
+                    [
+                        ring.polar(a0, ry, za),
+                        ring.polar(a1, ry, za),
+                        ring.polar(a1, ry, zb),
+                        ring.polar(a0, ry, zb),
+                    ],
+                    argb,
+                    mid,
+                )
             });
             // Sides where the next column along X or Z is lower.
             for (xn, a) in [(xc + step_x, a1), (xc - step_x, a0)] {
                 let yn = height(xn, zc);
                 if yn < y {
                     let rn = radius_of(yn);
-                    out.push(Face {
-                        corners: [
+                    out.push(Face::plain(
+                        [
                             ring.polar(a, ry, za),
                             ring.polar(a, ry, zb),
                             ring.polar(a, rn, zb),
                             ring.polar(a, rn, za),
                         ],
-                        argb: shade(argb, 0.7),
-                        angle: mid,
-                    });
+                        shade(argb, 0.7),
+                        mid,
+                    ));
                 }
             }
             for (zn, ze) in [(zc + dz, zb), (zc - dz, za)] {
                 if zn < z0 || zn > z1 {
                     continue;
                 }
-                let yn = height(xc, zn);
-                if yn < y {
-                    let rn = radius_of(yn);
-                    out.push(Face {
-                        corners: [
-                            ring.polar(a0, ry, ze),
-                            ring.polar(a1, ry, ze),
-                            ring.polar(a1, rn, ze),
-                            ring.polar(a0, rn, ze),
-                        ],
-                        argb: shade(argb, 0.82),
-                        angle: mid,
+                let yz = height(xc, zn);
+                if yz < y {
+                    let rn = radius_of(yz);
+                    let corners = [
+                        ring.polar(a0, ry, ze),
+                        ring.polar(a1, ry, ze),
+                        ring.polar(a1, rn, ze),
+                        ring.polar(a0, rn, ze),
+                    ];
+                    out.push(if wall {
+                        // A wall's inner face, over the band: panelled.
+                        Face {
+                            corners,
+                            argb: 0xFFFFFFFF,
+                            angle: mid,
+                            sprite: WALL_SPRITE,
+                            uv: [[u0, v_of(ry)], [u1, v_of(ry)], [u1, v_of(rn)], [u0, v_of(rn)]],
+                        }
+                    } else {
+                        Face::plain(corners, shade(argb, 0.82), mid)
                     });
                 }
             }
@@ -808,7 +917,7 @@ fn draw_stars(draw: &mut dyn DrawContext, cam: &Camera, w: f32, h: f32) {
         let p = [s * t.cos(), u, s * t.sin()];
         let q = star_cam.project(p);
         let (x, y) = (q[0].floor(), q[1].floor());
-        if x < 0.0 || y < 0.0 || x > w || y > h - BAND_H {
+        if x < 0.0 || y < 0.0 || x > w || y > h {
             continue;
         }
         let colour = if i % 3 == 0 { 0xFFFF7FA8 } else { 0xFF3FA9D8 };
@@ -824,12 +933,20 @@ fn draw_stars(draw: &mut dyn DrawContext, cam: &Camera, w: f32, h: f32) {
 
 /// A map pin: a rounded head over a point, in `colour`, standing on `at`.
 fn draw_pin(draw: &mut dyn DrawContext, at: [f32; 2], colour: u32, ghost: bool) {
-    let c = if ghost { (colour & 0x00FF_FFFF) | 0x9000_0000 } else { colour };
+    let alpha = if ghost { 0x9000_0000 } else { colour & 0xFF00_0000 };
+    let c = (colour & 0x00FF_FFFF) | alpha;
+    let edge = (shade(colour, 0.45) & 0x00FF_FFFF) | alpha;
     let [x, y] = [at[0].floor(), at[1].floor()];
+    // Outline, one pixel out.
+    draw.quad([[x - 4.0, y - 8.0], [x + 4.0, y - 8.0], [x, y + 1.0], [x, y + 1.0]], edge);
+    draw.fill([x - 5.0, y - 13.0, 10.0, 7.0], edge);
+    draw.fill([x - 4.0, y - 15.0, 8.0, 2.0], edge);
+    // Body.
     draw.quad([[x - 3.0, y - 7.0], [x + 3.0, y - 7.0], [x, y], [x, y]], c);
     draw.fill([x - 4.0, y - 13.0, 8.0, 7.0], c);
     draw.fill([x - 3.0, y - 14.0, 6.0, 1.0], c);
-    draw.fill([x - 1.0, y - 11.0, 2.0, 2.0], 0xFFFFFFFF);
+    draw.fill([x - 3.0, y - 13.0, 2.0, 1.0], (0x00FF_FFFF) | (alpha & 0x8000_0000));
+    draw.fill([x - 1.0, y - 11.0, 2.0, 2.0], 0x00FF_FFFF | alpha);
 }
 
 fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen, mouse: [f32; 2]) {
@@ -857,12 +974,7 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen
         let quads: Vec<SceneTexturedQuad> = chunk
             .iter()
             .map(|f| {
-                SceneTexturedQuad::new(
-                    SPRITE,
-                    f.corners,
-                    [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
-                    f.argb,
-                )
+                SceneTexturedQuad::new(f.sprite, f.corners, f.uv, f.argb)
             })
             .collect();
         if let Err(e) = draw.draw_scene_with_quads(rect, &scene, view, &quads) {
@@ -871,14 +983,20 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen
         }
     }
     // The player first, so markers and their names stay readable over the pointer.
-    draw_player(host, draw, &ring, &cam, s.spin);
+    if SHOW_PLAYER.load(std::sync::atomic::Ordering::Relaxed) {
+        draw_player(host, draw, &ring, &cam, s.spin);
+    }
+    let show = SHOW_MARKERS.load(std::sync::atomic::Ordering::Relaxed);
     let shown: Vec<_> = markers::client_markers()
         .into_iter()
+        .filter(|_| show)
         .filter_map(|m| marker_screen(&ring, &cam, s.spin, m.pos).map(|p| (m, p)))
         .collect();
     for (m, p) in &shown {
         let chosen = s.selected == Some(m.id);
-        draw_pin(draw, *p, if chosen { 0xFFFFD34A } else { 0xFFE05C9A }, false);
+        let front = facing(&ring, &cam, s.spin, m.pos[0] as f32 + 0.5);
+        let colour = if chosen { 0xFFFFD34A } else { 0xFFE05C9A };
+        draw_pin(draw, *p, if front { colour } else { (colour & 0x00FF_FFFF) | 0x8000_0000 }, false);
     }
     // Labels nearest the bottom first; one that would cover another stands higher.
     let mut order: Vec<usize> = (0..shown.len()).collect();
@@ -965,9 +1083,6 @@ fn draw_player(host: &dyn ClientHost, draw: &mut dyn DrawContext, ring: &Ring, c
         return;
     };
     let x = pos[0] as f32;
-    if !cam.inner_faces_viewer(ring.angle(x) + spin) {
-        return;
-    }
     let p = cam.project(ring.point(x, pos[1] as f32, pos[2] as f32, spin));
     let [px, py] = [p[0].floor(), p[1].floor()];
     draw.fill([px - 1.0, py - 1.0, 3.0, 3.0], 0xFFE02020);
@@ -1008,7 +1123,9 @@ fn panel(draw: &mut dyn DrawContext, r: [f32; 4]) {
 
 fn draw_band(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen, mouse: [f32; 2]) {
     let (w, h) = (s.width, s.height);
-    draw.fill([0.0, h - BAND_H, w, BAND_H], 0xC8DCDCE0);
+    draw.fill([0.0, h - BAND_H, w, BAND_H], 0x58DCDCE4);
+    draw.fill([0.0, h - BAND_H, w, 1.0], 0x90FFFFFF);
+    draw_toggles(draw, w, h, mouse);
     let linked = LINKED.lock().unwrap().clone();
     if linked.len() > 1 {
         // Over the map's top left corner, clear of the buttons.
