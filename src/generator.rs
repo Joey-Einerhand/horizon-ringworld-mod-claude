@@ -20,6 +20,7 @@
 //! The chunk pass (`ring::rim`) still paints the rim material and clears the exterior.
 
 use std::{
+    collections::BTreeMap,
     path::Path,
     sync::{Arc, RwLock},
 };
@@ -45,6 +46,12 @@ pub const FINAL_DENSITY: &str = "minecraft:overworld/final_density";
 pub const CEILING: &str = "ceiling";
 pub const FLOOR: &str = "floor";
 pub const FADE: &str = "fade";
+/// The fade as it acts on `minecraft:overworld/depth` (worlds made with the options): terrain and the
+/// biome source then see the same depth, so ground pressed down near a wall still counts as surface
+/// and no cave biome comes up on it.
+pub const FADE_DEPTH: &str = "fade_depth";
+/// The overworld depth entry the depth fade is added to.
+pub const DEPTH: &str = "minecraft:overworld/depth";
 /// The vanilla Overworld's noise range and sea level, which the ring's numbers assume.
 const MIN_Y: i32 = -64;
 const HEIGHT: i32 = 384;
@@ -60,6 +67,9 @@ pub const FADE_WIDTH: i32 = 64;
 /// At a rim's face, density drops by one per this many blocks above `FADE_BASE`: vanilla's own
 /// terrain gradient is about 0.02 a block, so mountains there end near Y 120, well under the wall.
 const FADE_BLOCKS_PER_UNIT: f32 = 10.0;
+/// The same press in depth units (vanilla's depth falls 1 per 128 blocks): mountains at a rim's face
+/// end near Y 120 again.
+const FADE_DEPTH_BLOCKS_PER_UNIT: f32 = 24.0;
 
 /// One world's band, as the density nodes read it from their JSON.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +125,11 @@ impl Shape {
         -((y - self.fade_base) as f32 / FADE_BLOCKS_PER_UNIT) * self.fade_weight(z)
     }
 
+    /// `ringworld:fade_depth`: the fade in depth units.
+    fn fade_depth(&self, region: Region, z: i32, y: i32) -> f32 {
+        self.fade(region, z, y) * FADE_BLOCKS_PER_UNIT / FADE_DEPTH_BLOCKS_PER_UNIT
+    }
+
     /// The lowest value `fade` gives.
     fn fade_min(&self) -> f32 {
         -((MIN_Y + HEIGHT - self.fade_base).max(0) as f32 / FADE_BLOCKS_PER_UNIT)
@@ -164,22 +179,25 @@ impl Shape {
         })
     }
 
-    /// `vanilla` (a density function's JSON) pressed down near the walls and bounded by this band:
+    /// `vanilla` (a density function's JSON) bounded by this band, and pressed down near the walls
+    /// when `fade` (rings made before the options; newer ones press through [`Shape::depth_wrap`]):
     /// `max(min(vanilla + fade, ceiling), floor)`.
-    pub fn wrap(&self, vanilla: serde_json::Value) -> serde_json::Value {
+    pub fn wrap(&self, vanilla: serde_json::Value, fade: bool) -> serde_json::Value {
+        let inner = if fade {
+            serde_json::json!({ "type": "minecraft:add", "left": vanilla, "right": self.json(FADE) })
+        } else {
+            vanilla
+        };
         serde_json::json!({
             "type": "minecraft:max",
-            "left": {
-                "type": "minecraft:min",
-                "left": {
-                    "type": "minecraft:add",
-                    "left": vanilla,
-                    "right": self.json(FADE),
-                },
-                "right": self.json(CEILING),
-            },
+            "left": { "type": "minecraft:min", "left": inner, "right": self.json(CEILING) },
             "right": self.json(FLOOR),
         })
+    }
+
+    /// Vanilla's depth entry pressed down near the walls: `depth + fade_depth`.
+    pub fn depth_wrap(&self, vanilla: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({ "type": "minecraft:add", "left": vanilla, "right": self.json(FADE_DEPTH) })
     }
 
     fn decode(json: &str) -> Result<Self, String> {
@@ -212,6 +230,7 @@ enum Kind {
     Ceiling,
     Floor,
     Fade,
+    FadeDepth,
 }
 
 /// `ringworld:ceiling`, `ringworld:floor` or `ringworld:fade`.
@@ -225,6 +244,7 @@ impl BoundType {
     };
     pub const FLOOR: Self = Self { kind: Kind::Floor };
     pub const FADE: Self = Self { kind: Kind::Fade };
+    pub const FADE_DEPTH: Self = Self { kind: Kind::FadeDepth };
 }
 
 impl DensityFunctionType for BoundType {
@@ -247,6 +267,7 @@ impl Bound {
             Kind::Ceiling => self.shape.ceiling(region, y),
             Kind::Floor => self.shape.floor(region, y),
             Kind::Fade => self.shape.fade(region, z, y),
+            Kind::FadeDepth => self.shape.fade_depth(region, z, y),
         }
     }
 }
@@ -255,6 +276,7 @@ impl DensityFunction for Bound {
     fn range(&self) -> [f32; 2] {
         match self.kind {
             Kind::Fade => [self.shape.fade_min(), 0.0],
+            Kind::FadeDepth => [self.shape.fade_min() * FADE_BLOCKS_PER_UNIT / FADE_DEPTH_BLOCKS_PER_UNIT, 0.0],
             _ => [-SOLID, SOLID],
         }
     }
@@ -577,7 +599,9 @@ pub fn ring_final_density(
             "ring shape (Z {}..{}, rim {}, wall top Y {})",
             shape.min_z, shape.max_z, shape.thickness, shape.wall_top
         ));
-        Ok(Some(shape.wrap(vanilla).to_string()))
+        // Worlds made with the options press through the depth entry (`ring_belt`) instead.
+        let fade = world_options(world_root).is_none();
+        Ok(Some(shape.wrap(vanilla, fade).to_string()))
     })();
     match result {
         Ok(Some(json)) => Some(json),
@@ -641,8 +665,10 @@ pub fn ring_belt(
     resources: &Path,
     seed: i64,
     packs: &[Option<String>],
+    pack_sets: &[(String, String)],
 ) -> Vec<(String, String, String)> {
     let result = (|| -> Result<Vec<(String, String, String)>, String> {
+        crate::planner::set_current(None);
         let Some(settings) = world_ring(world_root)? else {
             crate::belt::set_current(None);
             return Ok(Vec::new());
@@ -656,13 +682,19 @@ pub fn ring_belt(
         let table = crate::belt::parse_table(&text)?;
         let kept = crate::belt::filtered(&table, &opts);
         let used = kept.as_deref().unwrap_or(&table);
-        let belt = crate::belt::Belt::plan(used, &opts, settings.circumference_blocks(), seed);
+        let mut belt = crate::belt::Belt::plan(used, &opts, settings.circumference_blocks(), seed);
+        let g = settings.geometry();
+        belt.band = Some([g.min_width_z(), g.max_width_z()]);
         let mut out = Vec::new();
         for (k, id) in crate::belt::DENSITIES.iter().enumerate() {
             let vanilla = vanilla_density(resources, id, packs.get(k).and_then(|p| p.as_deref()))?;
             out.push(("densities".to_owned(), id.to_string(), belt.wrap(k, vanilla).to_string()));
         }
-        if let Some(kept) = &kept {
+        // The walls' press, through the depth both terrain and biomes read.
+        let depth = vanilla_density(resources, DEPTH, packs.get(5).and_then(|p| p.as_deref()))?;
+        out.push(("densities".to_owned(), DEPTH.to_owned(), Shape::of(&settings).depth_wrap(depth).to_string()));
+        {
+            let kept = used;
             let stem = serde_json::json!({
                 "type": "minecraft:overworld",
                 "generator": {
@@ -673,11 +705,38 @@ pub fn ring_belt(
             });
             out.push(("dimensions".to_owned(), "minecraft:overworld".to_owned(), stem.to_string()));
         }
+        // Structures: a planned start for every always-structure, never-structures out of their sets.
+        let structure_biomes = crate::create::catalog::read_structures(resources);
+        let plan = crate::planner::plan(&belt, &structure_biomes, &opts, seed);
+        for p in &plan.planned {
+            out.push(("structure_sets".to_owned(), p.set_id(), p.set_json().to_string()));
+        }
+        let mut sets: BTreeMap<String, String> = BTreeMap::new();
+        let bundle = resources.join("worldgen").join("structure_sets.json");
+        if let Ok(text) = std::fs::read_to_string(&bundle)
+            && let Ok(serde_json::Value::Object(all)) = serde_json::from_str::<serde_json::Value>(&text)
+        {
+            for (id, v) in all {
+                let json = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+                sets.insert(id, json);
+            }
+        }
+        for (id, json) in pack_sets {
+            sets.insert(id.clone(), json.clone());
+        }
+        for (id, json) in &sets {
+            if let Some(filtered) = crate::planner::filter_set(json, &opts) {
+                out.push(("structure_sets".to_owned(), id.clone(), filtered));
+            }
+        }
         state::debug::set_belt(format!(
-            "{} segments, {} biomes left out",
+            "{} segments, {} biomes left out; {} structures planned, {} with nowhere to stand",
             belt.segments.len(),
-            table.len() - used.len()
+            table.len() - used.len(),
+            plan.planned.len(),
+            plan.homeless.len()
         ));
+        crate::planner::set_current(Some(plan));
         crate::belt::set_current(Some((belt, used.to_vec())));
         Ok(out)
     })();
@@ -761,7 +820,7 @@ mod tests {
     #[test]
     fn fill_gives_what_sample_gives() {
         let shape = Shape::of(&settings());
-        for kind in [Kind::Ceiling, Kind::Floor, Kind::Fade] {
+        for kind in [Kind::Ceiling, Kind::Floor, Kind::Fade, Kind::FadeDepth] {
             let f = Bound { shape, kind };
             let (origin, step, count) = ([5, -64, -140], [4, 8, 4], [3usize, 48usize, 20usize]);
             let mut out = vec![f32::NAN; 3 * 48 * 20];
@@ -786,13 +845,17 @@ mod tests {
     #[test]
     fn the_wrap_names_both_bounds_and_decodes() {
         let shape = Shape::of(&settings());
-        let json = shape.wrap(serde_json::json!("minecraft:overworld/base"));
+        let json = shape.wrap(serde_json::json!("minecraft:overworld/base"), true);
         assert_eq!(json["type"], "minecraft:max");
         assert_eq!(json["left"]["left"]["left"], "minecraft:overworld/base");
         assert_eq!(json["left"]["left"]["right"]["type"], "ringworld:fade");
         assert_eq!(json["left"]["right"]["type"], "ringworld:ceiling");
         assert_eq!(json["right"]["type"], "ringworld:floor");
         assert_eq!(Shape::decode(&json["right"].to_string()).unwrap(), shape);
+        let plain = shape.wrap(serde_json::json!("minecraft:overworld/base"), false);
+        assert_eq!(plain["left"]["left"], "minecraft:overworld/base");
+        let depth = shape.depth_wrap(serde_json::json!(DEPTH));
+        assert_eq!(depth["right"]["type"], "ringworld:fade_depth");
     }
 }
 

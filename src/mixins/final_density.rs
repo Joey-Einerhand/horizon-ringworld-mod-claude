@@ -30,7 +30,7 @@ fn ring_final_density(world_root: &std::path::Path, resources: &std::path::Path,
         _ => 0,
     };
     let mut packs = Vec::new();
-    for id in mod_ringworld::belt::DENSITIES {
+    for id in mod_ringworld::belt::DENSITIES.into_iter().chain([mod_ringworld::generator::DEPTH]) {
         packs.push(
             overrides
                 .entries("densities")
@@ -38,7 +38,11 @@ fn ring_final_density(world_root: &std::path::Path, resources: &std::path::Path,
                 .map(|(_, json)| json.to_owned()),
         );
     }
-    for (bundle, id, json) in mod_ringworld::generator::ring_belt(world_root, resources, seed, &packs) {
+    let mut pack_sets = Vec::new();
+    for (id, json) in overrides.entries("structure_sets") {
+        pack_sets.push((id.to_owned(), json.to_owned()));
+    }
+    for (bundle, id, json) in mod_ringworld::generator::ring_belt(world_root, resources, seed, &packs, &pack_sets) {
         overrides.set(&bundle, &id, json);
     }
     (overrides, warnings)

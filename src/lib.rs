@@ -21,6 +21,7 @@ pub mod atlas;
 pub mod belt;
 pub mod create;
 pub mod generator;
+pub mod planner;
 pub mod preset;
 pub mod ring;
 mod state;
@@ -68,6 +69,7 @@ impl Hooks for Mod {
         registrar.register_density_function_type(generator::CEILING, generator::BoundType::CEILING);
         registrar.register_density_function_type(generator::FLOOR, generator::BoundType::FLOOR);
         registrar.register_density_function_type(generator::FADE, generator::BoundType::FADE);
+        registrar.register_density_function_type(generator::FADE_DEPTH, generator::BoundType::FADE_DEPTH);
         registrar.register_density_function_type(belt::VALUE, belt::BeltType::VALUE);
         registrar.register_density_function_type(belt::WEIGHT, belt::BeltType::WEIGHT);
         atlas::net::register(registrar);
@@ -381,6 +383,7 @@ impl Hooks for Mod {
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
         event.commands.push(Command::new("ringworld info"));
         event.commands.push(Command::new("ringworld biomes"));
+        event.commands.push(Command::new("ringworld structures"));
         event.commands.push(Command::op("ringworld debug", 2));
     }
 
@@ -393,6 +396,12 @@ impl Hooks for Mod {
         match literals.as_slice() {
             ["ringworld", "info"] => {
                 for line in info_lines() {
+                    let _ = host.commands().feedback(Text::literal(line));
+                }
+                Flow::Cancel
+            }
+            ["ringworld", "structures"] => {
+                for line in structure_lines() {
                     let _ = host.commands().feedback(Text::literal(line));
                 }
                 Flow::Cancel
@@ -508,6 +517,28 @@ fn spawn_on_surface(host: &mut dyn ServerHost) {
 }
 
 /// A new world's ring settings, saved in its folder, when the config makes new worlds rings.
+/// `/ringworld structures`: the planned starts (one per always-structure) and those with nowhere to stand.
+fn structure_lines() -> Vec<String> {
+    let Some(plan) = planner::current() else {
+        return vec!["No structure plan in this world.".to_owned()];
+    };
+    let mut lines = vec![format!("{} planned structure starts (vanilla's own come on top):", plan.planned.len())];
+    for p in &plan.planned {
+        lines.push(format!(
+            "  {} at x {} z {} ({})",
+            create::options::pretty(&p.structure),
+            p.chunk[0] * 16 + 8,
+            p.chunk[1] * 16 + 8,
+            create::options::pretty(&p.biome)
+        ));
+    }
+    if !plan.homeless.is_empty() {
+        let names: Vec<String> = plan.homeless.iter().map(|s| create::options::pretty(s)).collect();
+        lines.push(format!("Nowhere to stand: {}", names.join(", ")));
+    }
+    lines
+}
+
 /// `/ringworld biomes`: the belt round the ring and whether each guaranteed biome is really there.
 fn biome_lines() -> Vec<String> {
     let Some((belt, table)) = belt::current() else {

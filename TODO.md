@@ -186,6 +186,24 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       `biome.<id>=` / `structure.<id>=` lines (non-defaults only). Nothing acts on them until §4.3.
 
 ### 4.3 Making the guarantees happen
+- [x] **Planner, ✗ structures and the void outside the band — built and checked in game (2026-12-03),
+      `src/planner.rs`:** one extra structure set per ✓ structure (`ringworld:planned/<name>`), a
+      `random_spread` whose spacing is the ring's circumference in chunks (one candidate per lap); the
+      planner searches the salt that puts the candidate (the game's own java.util.Random formula) on a chunk
+      of the band's centre line inside a core of a fitting biome segment, at least two chunks from the seam,
+      starts of one layer (surface / underground) kept 3–6 chunks apart. 43 of 43 ✓ structures planned for
+      the default options; `/locate` finds them where `/ringworld structures` says. ✗ structures leave
+      vanilla's sets (a set left empty gets frequency 0). Everything outside the band is pinned to a climate
+      only `minecraft:the_void` answers (two extra entries in the Overworld's table), so no structure starts
+      outside the band any more: before, `/locate` sent players to strongholds and igloos in the void.
+- [x] **Fixed: Lush Caves on the surface** (seed `1708721819518559300`, default options; world kept as
+      `LushSurfaceBug` in `ringworld-dev`): at spawn, on Jagged Peaks 60 blocks from the wall, a Lush Caves
+      surface with water. Two causes: (1) the walls' fade pressed terrain down in the final density while the
+      biome source kept vanilla's depth, so pressed ground read as underground; worlds made with the options
+      now press through `minecraft:overworld/depth` (`ringworld:fade_depth`), which terrain and biomes share
+      (older rings keep the old fade); (2) the core's climate point sat 0.05 from Lush Caves' humidity, and
+      vanilla picks the nearest entry, so any valley 0.2 deep turned to Lush Caves. Core points now keep
+      clear of unwanted caves, and the audit checks each core biome still wins in a valley 0.3 deep.
 - [x] **Biome belt:** drive the climate parameters (temperature, humidity, continentalness, erosion,
       weirdness) as smooth functions of X around the ring (plus variation across the band and noise for natural
       borders), so the path through climate space visits every **✓** biome and avoids the **✗** ones; terrain uses the same
@@ -195,13 +213,13 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       circumference; a minimum area per biome.
 - [x] **Biome audit** after the ring is sampled: any **✓** biome missing or too small, or a **✗** biome that slipped in, gets painted in before
       its chunks generate. Shown in `/ringworld biomes`.
-- [ ] **Structure planner:** for each **✓** structure, a deterministic start in a fitting biome segment, **clear
+- [x] **Structure planner:** for each **✓** structure, a deterministic start in a fitting biome segment, **clear
       of the seam and the walls** (fixes §3's village on the wall), saved with the world. Vanilla
       random placement still runs on top; the planner only guarantees the minimum. Width check for big
       footprints (mansion, monument) on narrow rings.
 - [ ] Random (🎲) structures are also kept off the walls: pieces that would reach into a rim are dropped or
       the start is moved inward (same fix for seed 97's village).
-- [ ] **✗ never** is enforced for random placement too (the structure set or its biome tags are filtered),
+- [x] **✗ never** is enforced for random placement too (the structure set or its biome tags are filtered),
       so e.g. no desert village appears by chance.
 - [ ] **Structure index:** every structure start (planned and random) recorded with type, box and centre —
       feeds `/ringworld structures` and the atlas's automatic markers (§5.2).

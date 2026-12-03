@@ -61,9 +61,16 @@ pub fn set(biome_names: Vec<String>, resources: &Path) {
         .filter(|n| !NOT_OVERWORLD_BIOMES.contains(&n.as_str()))
         .collect();
     biomes.sort_by_key(|n| super::options::pretty(n));
+    let structure_biomes = read_structures(resources);
+    let mut structures: Vec<String> = structure_biomes.keys().cloned().collect();
+    structures.sort_by_key(|n| super::options::pretty(n));
+    *guard = Some(Catalog { biomes, structures, structure_biomes });
+}
+
+/// The game's Overworld structures and the biomes each can generate in, from its data folder.
+pub fn read_structures(resources: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let data = resources.join("data");
-    let mut structures = Vec::new();
-    let mut structure_biomes = BTreeMap::new();
+    let mut out = BTreeMap::new();
     for (ns, path) in json_files(&data, "worldgen/structure") {
         let id = format!("{ns}:{path}");
         if NOT_OVERWORLD_STRUCTURES.contains(&id.as_str()) {
@@ -73,11 +80,9 @@ pub fn set(biome_names: Vec<String>, resources: &Path) {
         let set = read_json(&file)
             .map(|json| biome_list(&data, &json["biomes"], 0))
             .unwrap_or_default();
-        structures.push(id.clone());
-        structure_biomes.insert(id, set);
+        out.insert(id, set);
     }
-    structures.sort_by_key(|n| super::options::pretty(n));
-    *guard = Some(Catalog { biomes, structures, structure_biomes });
+    out
 }
 
 fn read_json(path: &Path) -> Option<mod_api::serde_json::Value> {

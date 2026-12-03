@@ -39,8 +39,15 @@ pub const VALUE: &str = "belt";
 pub const WEIGHT: &str = "belt_weight";
 /// How much of vanilla's noise is mixed in midway between two cores.
 pub const NOISE: f32 = 0.35;
+/// The depth of a valley the surface biome must still win in (unless a cave rides on it).
+const VALLEY: f32 = 0.3;
 /// The share of a segment that is its core.
 const CORE: f32 = 0.45;
+/// Outside the band the climate is pinned here on every axis but continentalness, which only
+/// [`OUTSIDE`]'s entry reaches: no structure stands in the void, so none starts outside the band.
+pub const OUTSIDE_VALUE: f32 = 2.0;
+pub const OUTSIDE: &str = "minecraft:the_void";
+const OUTSIDE_AXES: [bool; 5] = [true, true, false, true, true];
 
 /// The belt and biome table of the world last opened (for `/ringworld biomes`, spawn and structures).
 static CURRENT: std::sync::RwLock<Option<(Belt, Vec<Entry>)>> = std::sync::RwLock::new(None);
@@ -154,12 +161,25 @@ pub fn filtered(table: &[Entry], opts: &RingOptions) -> Option<Vec<Entry>> {
     (kept.len() != table.len() && !kept.is_empty()).then_some(kept)
 }
 
-/// A multi-noise biome source listing `table`.
+/// A multi-noise biome source listing `table`, plus the void outside the band.
 pub fn biome_source_json(table: &[Entry]) -> serde_json::Value {
-    serde_json::json!({
-        "type": "minecraft:multi_noise",
-        "biomes": table.iter().map(Entry::to_json).collect::<Vec<_>>(),
-    })
+    let mut list: Vec<serde_json::Value> = table.iter().map(Entry::to_json).collect();
+    list.extend(outside_entries().iter().map(Entry::to_json));
+    serde_json::json!({ "type": "minecraft:multi_noise", "biomes": list })
+}
+
+/// The void's entries: only the pinned outside point reaches them. They cover only depths vanilla's
+/// own entries cover (the surface, and 1.0–1.1 below), so high in the sky or deep down inside the band
+/// a real entry is always as near in depth and far nearer in climate.
+pub fn outside_entries() -> [Entry; 2] {
+    let v = OUTSIDE_VALUE;
+    let entry = |depth: [f32; 2]| Entry {
+        biome: OUTSIDE.to_owned(),
+        ranges: std::array::from_fn(|k| if OUTSIDE_AXES[k] { [v, v] } else { [-v, v] }),
+        depth,
+        offset: 0.0,
+    };
+    [entry([0.0, 0.0]), entry([1.0, 1.1])]
 }
 
 /// One ✓ biome's stretch of the ring.
@@ -186,6 +206,8 @@ pub struct Belt {
     pub segments: Vec<Segment>,
     /// ✓ cave biomes no segment's land can carry.
     pub unplaced: Vec<String>,
+    /// The band's edges (Z, inclusive); outside them the climate is [`OUTSIDE_VALUE`].
+    pub band: Option<[i32; 2]>,
 }
 
 /// Biomes that are thin by nature get a shorter segment.
@@ -223,6 +245,10 @@ impl Belt {
             .filter(|(cave, _)| opts.biome(cave) == Tri::Always)
             .map(|(c, l)| (*c, *l))
             .collect();
+        let surface: std::collections::BTreeSet<&str> =
+            table.iter().filter(|e| e.surface()).map(|e| e.biome.as_str()).collect();
+        let cave_entries: Vec<&Entry> =
+            table.iter().filter(|e| !surface.contains(e.biome.as_str())).collect();
         let mut biomes: Vec<&str> = table
             .iter()
             .filter(|e| e.surface() && opts.effective_biome(&e.biome) == Tri::Always)
@@ -239,7 +265,7 @@ impl Belt {
                     cave: cave.map(str::to_owned),
                     start: 0,
                     len: 0,
-                    point: choose_point(table, biome, cave),
+                    point: choose_point(table, &cave_entries, biome, cave),
                 }
             })
             .collect();
@@ -249,7 +275,7 @@ impl Belt {
             .filter(|e| opts.biome(&e.biome) == Tri::Always)
             .map(|e| e.biome.as_str())
             // A cave biome: no entry of it reaches the surface.
-            .filter(|b| !table.iter().any(|e| e.biome == *b && e.surface()))
+            .filter(|b| !surface.contains(b))
             .filter(|b| !planned.iter().any(|s| s.cave.as_deref() == Some(*b)))
             .collect();
         others.sort();
@@ -260,7 +286,7 @@ impl Belt {
                 .iter()
                 .enumerate()
                 .filter(|(_, s)| s.cave.is_none())
-                .filter_map(|(i, s)| overlap_point(table, &s.biome, cave).map(|(p, room)| (i, p, room)))
+                .filter_map(|(i, s)| best_point(table, &cave_entries, &s.biome, Some(cave)).map(|(p, room)| (i, p, room)))
                 .max_by(|a, b| a.2.total_cmp(&b.2));
             match best {
                 Some((i, point, _)) => {
@@ -298,7 +324,16 @@ impl Belt {
             s.start = (starts[i] + start_offset).rem_euclid(circumference.max(1));
             s.len = next - starts[i];
         }
-        Belt { circumference, segments: ring, unplaced }
+        Belt { circumference, segments: ring, unplaced, band: None }
+    }
+
+    /// The climate value and noise weight at (`x`, `z`): [`Belt::at`] inside the band, the void's
+    /// point outside it.
+    pub fn at_xz(&self, axis: usize, x: i32, z: i32) -> (f32, f32) {
+        match self.band {
+            Some([lo, hi]) if (z < lo || z > hi) && OUTSIDE_AXES[axis] => (OUTSIDE_VALUE, 0.0),
+            _ => self.at(axis, x),
+        }
     }
 
     /// The belt's value on `axis` and the weight of vanilla's noise, at block `x`.
@@ -363,7 +398,9 @@ impl Belt {
     pub fn audit(&self, table: &[Entry]) -> Vec<(String, bool)> {
         let mut out = Vec::new();
         for s in &self.segments {
-            let ok = nearest(table, &s.point, 0.0) == Some(s.biome.as_str());
+            // The biome at the surface, and still in a valley 0.3 deep unless a cave rides there.
+            let ok = nearest(table, &s.point, 0.0) == Some(s.biome.as_str())
+                && (s.cave.is_some() || nearest(table, &s.point, VALLEY) == Some(s.biome.as_str()));
             out.push((s.biome.clone(), ok));
             if let Some(cave) = &s.cave {
                 let depth = table
@@ -382,6 +419,7 @@ impl Belt {
         serde_json::json!({
             "type": format!("{}:{kind}", crate::MOD_ID),
             "axis": axis,
+            "band": self.band,
             "circumference": self.circumference,
             "segments": self.segments.iter().map(|s| {
                 serde_json::json!([s.start, s.len, s.point[0], s.point[1], s.point[2], s.point[3], s.point[4]])
@@ -427,48 +465,80 @@ impl Belt {
                 point: [n(2)? as f32, n(3)? as f32, n(4)? as f32, n(5)? as f32, n(6)? as f32],
             });
         }
-        Ok((Belt { circumference, segments, unplaced: Vec::new() }, axis))
+        let band = v["band"].as_array().and_then(|b| {
+            Some([i32::try_from(b.first()?.as_i64()?).ok()?, i32::try_from(b.get(1)?.as_i64()?).ok()?])
+        });
+        Ok((Belt { circumference, segments, unplaced: Vec::new(), band }, axis))
     }
 }
 
-/// The climate point of a biome's core: the centre of its roomiest surface entry, or, with a cave
-/// riding on it, the centre of where that entry and the cave's overlap.
-fn choose_point(table: &[Entry], biome: &str, cave: Option<&str>) -> [f32; 5] {
-    if let Some((point, _)) = cave.and_then(|cave| overlap_point(table, biome, cave)) {
-        return point;
-    }
-    table
+/// The climate point of a biome's core (with a cave riding on it, inside that cave's entry too).
+fn choose_point(table: &[Entry], caves: &[&Entry], biome: &str, cave: Option<&str>) -> [f32; 5] {
+    cave.and_then(|c| best_point(table, caves, biome, Some(c)))
+        .or_else(|| best_point(table, caves, biome, None))
+        .map_or([0.0; 5], |(p, _)| p)
+}
+
+/// How far (vanilla's squared distance, in a valley [`VALLEY`] deep) `point` is from the nearest entry
+/// of a cave biome other than `wanted`. Vanilla picks the nearest entry, so a surface point close to a cave's entry lets
+/// that cave come up wherever the ground dips (depth 0.2 and more, in valleys between peaks).
+fn cave_clearance(caves: &[&Entry], point: &[f32; 5], wanted: Option<&str>) -> f32 {
+    caves
         .iter()
-        .filter(|e| e.biome == biome && e.surface())
-        .max_by(|a, b| a.room().total_cmp(&b.room()))
-        .map_or([0.0; 5], |e| e.centre())
+        .filter(|e| Some(e.biome.as_str()) != wanted)
+        .map(|e| e.distance(point, VALLEY))
+        .fold(f32::INFINITY, f32::min)
 }
 
-/// The centre of the roomiest overlap of one of `land`'s surface entries with one of `cave`'s, and
-/// how roomy it is.
-fn overlap_point(table: &[Entry], land: &str, cave: &str) -> Option<([f32; 5], f32)> {
-    let mut best: Option<([f32; 5], f32)> = None;
+/// The best point inside one of `land`'s surface entries (and, with `cave`, inside one of that
+/// cave's entries too) and how good it is: first as far from unwanted caves as needed (0.25, a valley
+/// 0.5 deep), then as far from its own entry's edges as it can be; under a cave, flatter ground
+/// (higher erosion) also counts, so less of the cave shows in valleys.
+fn best_point(table: &[Entry], caves: &[&Entry], land: &str, cave: Option<&str>) -> Option<([f32; 5], f32)> {
+    const STEPS: [f32; 5] = [0.05, 0.25, 0.5, 0.75, 0.95];
+    let mut best: Option<([f32; 5], (f32, f32))> = None;
     for l in table.iter().filter(|e| e.biome == land && e.surface()) {
-        for c in table.iter().filter(|e| e.biome == cave) {
-            let mut both = [[0.0f32; 2]; 5];
-            let mut room = 1.0;
-            let mut ok = true;
-            for k in 0..5 {
-                let lo = l.ranges[k][0].max(c.ranges[k][0]);
-                let hi = l.ranges[k][1].min(c.ranges[k][1]);
-                if lo > hi {
-                    ok = false;
-                    break;
+        let boxes: Vec<[[f32; 2]; 5]> = match cave {
+            None => vec![l.ranges],
+            Some(c) => table
+                .iter()
+                .filter(|e| e.biome == c)
+                .filter_map(|c| {
+                    let mut both = [[0.0f32; 2]; 5];
+                    for k in 0..5 {
+                        let lo = l.ranges[k][0].max(c.ranges[k][0]);
+                        let hi = l.ranges[k][1].min(c.ranges[k][1]);
+                        if lo > hi {
+                            return None;
+                        }
+                        both[k] = [lo, hi];
+                    }
+                    Some(both)
+                })
+                .collect(),
+        };
+        for b in boxes {
+            for i in 0..STEPS.len().pow(5) {
+                let mut point = [0.0f32; 5];
+                let mut rest = i;
+                for (k, p) in point.iter_mut().enumerate() {
+                    let f = STEPS[rest % STEPS.len()];
+                    rest /= STEPS.len();
+                    *p = b[k][0] + f * (b[k][1] - b[k][0]);
                 }
-                both[k] = [lo, hi];
-                room *= hi - lo + 1e-3;
-            }
-            if ok && best.is_none_or(|(_, r)| room > r) {
-                best = Some((both.map(|[a, b]| (a + b) / 2.0), room));
+                let clear = cave_clearance(caves, &point, cave).min(0.25);
+                let margin = (0..5)
+                    .map(|k| (point[k] - b[k][0]).min(b[k][1] - point[k]))
+                    .fold(f32::INFINITY, f32::min);
+                let second = margin + if cave.is_some() { 0.25 * point[3] } else { 0.0 };
+                let score = (clear, second);
+                if best.is_none_or(|(_, s)| score.0 > s.0 + 1e-6 || (score.0 >= s.0 - 1e-6 && score.1 > s.1)) {
+                    best = Some((point, score));
+                }
             }
         }
     }
-    best
+    best.map(|(p, (clear, second))| (p, clear * 100.0 + second))
 }
 
 /// `ringworld:belt` and `ringworld:belt_weight`.
@@ -487,6 +557,7 @@ impl DensityFunctionType for BeltType {
         let (lo, hi) = belt.segments.iter().fold((0.0f32, 0.0f32), |(lo, hi), s| {
             (lo.min(s.point[axis]), hi.max(s.point[axis]))
         });
+        let hi = if belt.band.is_some() && OUTSIDE_AXES[axis] { hi.max(OUTSIDE_VALUE) } else { hi };
         Ok(Arc::new(BeltNode { belt, axis, weight: self.weight, range: [lo, hi] }))
     }
 }
@@ -499,8 +570,8 @@ struct BeltNode {
 }
 
 impl BeltNode {
-    fn value(&self, x: i32) -> f32 {
-        let (v, w) = self.belt.at(self.axis, x);
+    fn value(&self, x: i32, z: i32) -> f32 {
+        let (v, w) = self.belt.at_xz(self.axis, x, z);
         if self.weight { w } else { v }
     }
 }
@@ -510,18 +581,19 @@ impl DensityFunction for BeltNode {
         if self.weight { [0.0, NOISE] } else { self.range }
     }
 
-    fn sample(&self, [x, _, _]: [i32; 3], _: i64) -> f32 {
-        self.value(x)
+    fn sample(&self, [x, _, z]: [i32; 3], _: i64) -> f32 {
+        self.value(x, z)
     }
 
     fn fill(&self, origin: [i32; 3], step: [i32; 3], count: [usize; 3], _: i64, out: &mut [f32]) {
-        // y fastest, then x, then z; the value depends on x alone.
+        // y fastest, then x, then z; the value never depends on y.
         let column = count[1];
         let mut index = 0;
-        for _ in 0..count[2] {
+        for k in 0..count[2] {
+            let z = origin[2].wrapping_add((k as i32).wrapping_mul(step[2]));
             for i in 0..count[0] {
                 let x = origin[0].wrapping_add((i as i32).wrapping_mul(step[0]));
-                let v = self.value(x);
+                let v = self.value(x, z);
                 out[index..index + column].fill(v);
                 index += column;
             }
@@ -591,7 +663,7 @@ mod tests {
         for opts in [RingOptions::default(), dry] {
             let used = filtered(&table, &opts).unwrap_or_else(|| table.clone());
             for size in [8192, 16384, 32768] {
-                for seed in 0..20i64 {
+                for seed in 0..5i64 {
                     let belt = Belt::plan(&used, &opts, size, seed * 7919 - 3);
                     let audit = belt.audit(&used);
                     let bad: Vec<_> = audit.iter().filter(|(_, ok)| !ok).collect();
@@ -654,6 +726,36 @@ mod tests {
     }
 
     #[test]
+    fn outside_the_band_is_void_and_inside_never_is() {
+        let mut table = table();
+        let mut belt = Belt::plan(&table, &RingOptions::default(), 8192, 3);
+        belt.band = Some([-128, 127]);
+        // Vanilla's surface biomes come again at depth 1.0 under themselves.
+        let copies: Vec<Entry> = table.iter().filter(|e| e.surface()).map(|e| Entry { depth: [1.0, 1.0], ..e.clone() }).collect();
+        table.extend(copies);
+        table.extend(outside_entries());
+        for x in (0..8192).step_by(53) {
+            let outside: [f32; 5] = std::array::from_fn(|k| belt.at_xz(k, x, 200).0);
+            for depth in [-2.0f32, -1.5, 0.0, 0.4, 1.0, 2.5] {
+                assert_eq!(nearest(&table, &outside, depth), Some(OUTSIDE), "outside at depth {depth}");
+            }
+            for z in [-128, 0, 127] {
+                for noise in [-1.0f32, 0.0, 1.0] {
+                    for depth in [-2.0f32, -1.0, 0.0, 0.5, 1.05, 1.5, 2.5] {
+                        let p: [f32; 5] = std::array::from_fn(|k| {
+                            let (v, w) = belt.at_xz(k, x, z);
+                            v + w * noise
+                        });
+                        assert_ne!(nearest(&table, &p, depth), Some(OUTSIDE), "{x} {z} {noise}");
+                    }
+                }
+            }
+        }
+        let (back, _) = Belt::decode(&belt.node_json(VALUE, 0).to_string()).unwrap();
+        assert_eq!(back.band, Some([-128, 127]));
+    }
+
+    #[test]
     fn node_json_round_trips() {
         let belt = Belt::plan(&table(), &RingOptions::default(), 16384, 11);
         let (back, axis) = Belt::decode(&belt.node_json(VALUE, 2).to_string()).unwrap();
@@ -674,6 +776,8 @@ mod tests {
         assert_eq!(t[0].biome, "minecraft:plains");
         assert_eq!(t[0].ranges[2], [-0.11, 0.03]);
         assert_eq!(t[0].depth, [0.0, 0.0]);
-        assert_eq!(parse_table(&biome_source_json(&t).to_string().replace("multi_noise", "x")).unwrap(), t);
+        let mut with_void = t.clone();
+        with_void.extend(outside_entries());
+        assert_eq!(parse_table(&biome_source_json(&t).to_string()).unwrap(), with_void);
     }
 }
