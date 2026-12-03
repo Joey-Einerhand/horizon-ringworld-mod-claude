@@ -30,7 +30,7 @@ fetch the fork's branch before pushing any of them (a partial clone needs
 | 2 | #20416 coordinate map | `ringworld/coordinate-map` (`5d68b89575`) | 17 files, +578 −40 vs `9c197a46d6` | #20411 | open; hook move and the maintainer's main merge pushed |
 | 3 | #20417 world warp | `ringworld/world-warp` (`0decf9bb12`) | 38 files, +750 −66 | #20412 | open; merge main, answer review |
 | 4 | **new** periodic levels | `ringworld/periodic-levels` (`89198b50fc`) | 44 files, +1605 −129 | #20413 (proposal) | to open |
-| 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`4c49240ed8`) | 15 files, +330 −10 | none yet | issue + PR to open |
+| 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`4c49240ed8`) | 14 files, +338 −10 | none yet | issue + PR to open |
 | 6 | **new** far lattice | `ringworld/far-lattice` (`0062d43105`) | 2 files, +112 −2 | none yet | issue + PR to open |
 
 Merge order that avoids conflicts: 1, 2, 5, then 3 and 4 in any order; 6 stands alone (it touches only
