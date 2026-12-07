@@ -372,5 +372,5 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
 Horizon is on GitLab now (`gitlab.com/horizon-rust/horizon`). State in `docs/upstream/SUBMIT.md`. Draft MRs
 from the fork `Joey-Einerhand/horizon`, opened 2026-12-07 with main merged: !21380 structure markers, !21381
 coordinate map, !21382 world warp (these replace !20415–!20417, whose source branches couldn't be updated),
-!21383 chunk shaper (#21342), !21384 far lattice (#21343). Periodic levels waits for a maintainer on the
-proposal #20413. Each draft is marked ready once its `pr_ready` block is in.
+!21383 chunk shaper (#21342), !21384 far lattice (#21343). !21386 periodic levels (#21344, implementing the
+proposal #20413). Each draft is marked ready once its `pr_ready` block is in.

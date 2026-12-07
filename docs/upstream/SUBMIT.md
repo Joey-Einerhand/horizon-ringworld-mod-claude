@@ -11,9 +11,9 @@ its head in WSL (`~/horizon`, see DEVELOPMENT.md) and replace the Self-check pla
 | 1 | !21380 structure markers (replaces !20415) | `ringworld/structure-markers` | #20410 | draft; review done on !20415 |
 | 2 | !21381 coordinate map (replaces !20416) | `ringworld/coordinate-map` | #20411 | draft; review done on !20416, hook-move note posted there |
 | 3 | !21382 world warp (replaces !20417) | `ringworld/world-warp` | #20412 | draft; the eight review replies and the outside-diff note posted on !20417 |
-| 4 | periodic levels | `ringworld/periodic-levels` | #20413 (proposal) | merge with main done; ask on #20413 before opening |
-| 5 | !21383 chunk shaper | `ringworld/chunk-shaper` | #21342 (claimed) | draft |
-| 6 | !21384 far lattice | `ringworld/far-lattice` | #21343 (claimed) | draft |
+| 4 | !21386 periodic levels | `ringworld/periodic-levels` | #21344 (implements the proposal #20413) | draft; opened without waiting for an answer on #20413 (the user's call) |
+| 5 | !21383 chunk shaper | `ringworld/chunk-shaper` | #21342 (claim posted, not yet assigned) | draft |
+| 6 | !21384 far lattice | `ringworld/far-lattice` | #21343 (claim posted, not yet assigned) | draft |
 
 Merge notes from 2026-12-07: chunk-shaper's flat generator now builds its pipeline separately
 (`flat_pipeline`), so `chunk_shaper: None` went into `flat()` and two new test constructors. World-warp's
