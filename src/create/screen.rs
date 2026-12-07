@@ -245,12 +245,15 @@ impl Layout {
         v
     }
 
-    /// The spawn biome list, under its button, down to the Done/Cancel band.
-    /// The seed preview's Back button, and the box the ring is drawn in.
-    fn preview_back(&self) -> [f32; 4] {
-        [self.left[0], 6.0, 60.0, ROW]
+    /// Horizon's Done and Cancel buttons at the bottom of the preset editor.
+    fn done(&self) -> [f32; 4] {
+        [self.w / 2.0 - 155.0, self.h - 28.0, 150.0, 20.0]
+    }
+    fn cancel(&self) -> [f32; 4] {
+        [self.w / 2.0 + 5.0, self.h - 28.0, 150.0, 20.0]
     }
 
+    /// The box the seed preview draws the ring in.
     fn preview_area(&self) -> [f32; 4] {
         let x = self.left[0];
         let right = self.right[0] + self.right[1];
@@ -642,7 +645,7 @@ fn tooltip(o: &RingOptions, cat: &Catalog, hit: &Hit) -> Vec<String> {
         Hit::Reset => vec!["Put every option back to its default.".to_owned()],
         Hit::Preview => vec![
             "Draws the ring this seed and these options make, without making the world.".to_owned(),
-            "With the seed box empty it shows a random seed; the world gets its own.".to_owned(),
+            "With the seed box empty it shows a random seed; Use seed puts it in the box.".to_owned(),
         ],
     }
 }
@@ -762,14 +765,18 @@ fn draw_preview(draw: &mut dyn DrawContext, l: &Layout, e: &mut Editor, mouse: [
     use super::seed_preview::{self, Status};
     let (seed, stand_in) = seed_preview::seed();
     seed_preview::want(seed, &e.opts);
-    let back = l.preview_back();
-    let _ = draw.widget_button(back, &Text::literal("Back"), true, inside(back, mouse));
     let caption = if stand_in {
-        format!("Seed box empty: a random seed {seed}, for show")
+        format!("Seed box empty: a random seed {seed}. Use seed puts it in the box.")
     } else {
         format!("Seed {seed}")
     };
-    draw.text(&caption, [back[0] + back[2] + 8.0, back[1] + 6.0], WHITE, true);
+    draw.text(&caption, [l.left[0], 12.0], WHITE, true);
+    // Over Horizon's Done: with the box empty it takes the previewed seed too. Cancel goes back to
+    // the options.
+    if stand_in {
+        let done = l.done();
+        let _ = draw.widget_button(done, &Text::literal("Use seed"), true, inside(done, mouse));
+    }
     let a = l.preview_area();
     draw.fill(a, 0xFF101014);
     frame(draw, a, 0xFF404048);
@@ -871,7 +878,14 @@ pub fn mouse_pressed(host: &dyn ClientHost, id: &str, rect: [f32; 4], at: [f32; 
     let cat = catalog::get();
     let flow = with(host, |e| {
         if let Some(v) = e.preview.as_mut() {
-            if inside(l.preview_back(), at) {
+            if inside(l.done(), at) {
+                // Horizon's Done closes the editor with these options; Use seed (an empty box)
+                // also types the previewed seed in.
+                super::seed_preview::use_stand_in();
+                e.preview = None;
+                return Flow::Continue;
+            }
+            if inside(l.cancel(), at) {
                 e.preview = None;
                 click(host);
             } else if inside(l.preview_area(), at) {

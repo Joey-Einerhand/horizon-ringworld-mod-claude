@@ -43,6 +43,23 @@ pub fn set_seed_text(text: &str) {
     }
 }
 
+/// A seed for the title to type into the seed box (taken once): the stand-in, when the player
+/// chose to use it.
+static TO_WRITE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Types the stand-in seed into the seed box, so the world made is the one previewed.
+pub fn use_stand_in() {
+    let (seed, stand_in) = seed();
+    if stand_in {
+        *TO_WRITE.lock().unwrap() = Some(seed.to_string());
+    }
+}
+
+/// The seed `use_stand_in` chose, for the title to type in.
+pub fn take_seed_to_write() -> Option<String> {
+    TO_WRITE.lock().unwrap().take()
+}
+
 /// The seed to preview, and whether it is a stand-in: the box's number, or the hash of its text
 /// (`WorldOptions.parseSeed`). An empty box leaves the world a random seed of its own, so the
 /// preview shows a random stand-in (the same one until Create New World closes) and the box is
