@@ -3,6 +3,7 @@
 A native Horizon (Minecraft Java 26.3 in Rust) mod that turns the Overworld into a ringworld: a band that
 wraps around, closes overhead and is walled on both rims, with an atlas of the whole ring. All of its code
 is our own (since 2026-12-07: the ring model, terrain-noise map and walls were rewritten from scratch).
+Inspired by [RingWorld by Delaser](https://github.com/Delaser/RingWorld); the mod's description says so.
 Localised weather and disasters were dropped on 2026-12-03.
 
 Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a change in Horizon itself.
@@ -52,8 +53,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
 - [x] Annular noise mapping: terrain repeats every C (engine coordinate-map hook, mod mixin;
       `src/ring/noise_map.rs`).
 - [x] Our own wall (2026-12-07, `src/ring/wall.rs`): hull plating of polished basalt pillars round bays of
-      about 32 blocks, tuff ribs, deepslate panels in staggered courses (plain or mottled, cracked speckle),
-      scattered sea lanterns, a polished cap and a ragged top. Replaced the ported wall; existing worlds get
+      about 48 blocks, tuff ribs, wide low deepslate plates in staggered courses 6–11 tall (plain or
+      mottled, cracked speckle), scattered sea lanterns, a polished cap, whole but for small chips at its
+      edges. Buttresses on the inner faces were considered and dropped. Replaced the ported wall; existing worlds get
       the new pattern only in chunks generated from now on.
 - [x] World warp: the ring closes overhead once (engine, mod mixin).
 - [x] Chunks are shaped as the generator finishes them (engine chunk-shaper hook): void outside the band,

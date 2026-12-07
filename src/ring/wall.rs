@@ -1,10 +1,10 @@
-//! The ring's walls: hull plating. Each wall is cut into structural bays round the ring, about 32
+//! The ring's walls: hull plating. Each wall is cut into structural bays round the ring, about 48
 //! blocks wide but each a little different, with a polished basalt pillar at each bay's start. A tuff
-//! rib splits every bay into two panels, and each panel is laid in courses of its own height, 9 to
-//! 18 blocks, with tuff ribs between them, so no two panels line up. Each course is deepslate:
-//! bricks, tiles or polished, plain or mottled with a second kind, with a speckle of cracked blocks
-//! and now and then a sea lantern on a face. A cap band runs along the top. The top has weathered
-//! all along, a little less on the pillars.
+//! rib splits every bay into two panels, and each panel is laid in courses of its own height, 6 to
+//! 11 blocks, with tuff ribs between them: wide, low plates, and no two panels line up. Each course
+//! is deepslate: bricks, tiles or polished, plain or mottled with a second kind, with a speckle of
+//! cracked blocks and now and then a sea lantern on a face. A cap band runs along the top, whole
+//! but for a block or two chipped off its edges here and there.
 //!
 //! The pass that turns freshly generated chunks into ring (`plan_chunk`) also lives here: it clears
 //! everything outside the band, builds the walls and lays the floor between them in the walls'
@@ -37,11 +37,11 @@ const PANELS: [(&str, u64, &str); 3] = [
 
 /// About how wide a bay is: the bays share the circumference evenly, so the seam closes, and each
 /// boundary then moves up to `BAY_JITTER` either way.
-const BAY: i32 = 32;
-const BAY_JITTER: u64 = 5;
+const BAY: i32 = 48;
+const BAY_JITTER: u64 = 6;
 /// A course's height: `COURSE_MIN` plus up to `COURSE_SPREAD - 1`.
-const COURSE_MIN: i32 = 9;
-const COURSE_SPREAD: u64 = 10;
+const COURSE_MIN: i32 = 6;
+const COURSE_SPREAD: u64 = 6;
 /// Courses out of 100 laid in one material; the rest are mottled with a second.
 const PLAIN: u64 = 35;
 /// Cracked blocks per hundred panel blocks.
@@ -50,11 +50,11 @@ const CRACKED: u64 = 5;
 const LAMP_ODDS: u64 = 900;
 /// Layers of cap at the wall's top.
 const CAP_LAYERS: i32 = 2;
-/// How far the top has fallen: `SAG_MIN` plus up to `SAG_NOISE` where it weathered worst, plus a
-/// block or two of rubble; on a pillar `PILLAR_SAG` of that.
-const SAG_MIN: f64 = 1.0;
-const SAG_NOISE: f64 = 5.0;
-const PILLAR_SAG: f64 = 0.5;
+/// The top is chipped only this many blocks in from either face, where the weathering noise passes
+/// `CHIP_ABOVE`, and by at most `CHIP_DEEPEST` blocks.
+const CHIP_EDGE: i32 = 2;
+const CHIP_ABOVE: f64 = 0.7;
+const CHIP_DEEPEST: i32 = 2;
 /// The weathering noise's lattice: a point every this many blocks round the ring and in from a face.
 const SAG_STEP_X: i32 = 8;
 const SAG_STEP_DEPTH: i32 = 4;
@@ -124,11 +124,20 @@ impl Walls {
 
     /// How many blocks have fallen off the top of wall column (`x`, `depth`).
     fn sag(&self, x: i32, depth: i32) -> i32 {
-        let (_, pos, _) = self.bay_of(x);
+        let in_from_face = depth.min(THICKNESS - 1 - depth);
+        if in_from_face >= CHIP_EDGE || self.bay_of(x).1 == 0 {
+            return 0;
+        }
         let x = self.ring.wrap_x(x);
-        let rubble = (self.hash(0x6a69_7474, x, depth, 0) % 3) as f64;
-        let fallen = SAG_MIN + SAG_NOISE * self.weathering(x, depth) + rubble;
-        (if pos == 0 { fallen * PILLAR_SAG } else { fallen }).floor() as i32
+        let weather = self.weathering(x, depth);
+        if weather < CHIP_ABOVE {
+            return 0;
+        }
+        // Deeper on the very edge and where the noise is strongest, ragged block to block.
+        let strength = (weather - CHIP_ABOVE) / (1.0 - CHIP_ABOVE);
+        let ragged = (self.hash(0x6a69_7474, x, depth, 0) % 2) as f64;
+        let chip = (strength * 2.0 + ragged - f64::from(in_from_face)).round() as i32;
+        chip.clamp(0, CHIP_DEEPEST)
     }
 
     /// Smooth noise in 0..1 over the wall, closing at the seam.
@@ -329,7 +338,7 @@ mod tests {
                 let covered: u32 = runs.iter().filter(|r| r.x == x && r.z == z).map(|r| r.height).sum();
                 assert_eq!(covered, 384, "column {x} {z}");
                 let standing = w.standing_top(x, w.ring.depth(z));
-                assert!(standing <= 149 && standing >= 149 - 10, "{standing}");
+                assert!(standing <= 149 && standing >= 149 - CHIP_DEEPEST, "{standing}");
                 assert_eq!(block_at(&runs, x, standing, z), Some(AIR));
                 assert_ne!(block_at(&runs, x, standing - 1, z), Some(AIR));
                 assert_ne!(block_at(&runs, x, -64, z), Some(AIR));
@@ -342,25 +351,39 @@ mod tests {
     }
 
     #[test]
-    fn bays_vary_and_the_top_is_ragged() {
+    fn bays_vary_and_the_top_is_only_chipped_at_its_edges() {
         let w = walls();
-        let (mut whole, mut sagged, mut widths) = (0, 0, std::collections::BTreeSet::new());
+        let (mut pillars, mut chipped, mut widths) = (0, 0, std::collections::BTreeSet::new());
         for x in 0..16384 {
             let (_, pos, width) = w.bay_of(x);
             widths.insert(width);
-            let s = w.sag(x, 5);
+            assert_eq!(w.sag(x, 5), 0);
+            assert_eq!(w.sag(x, THICKNESS / 2), 0);
+            let edge = w.sag(x, 0);
+            assert!(edge <= CHIP_DEEPEST);
             if pos == 0 {
-                assert!(s <= 4, "{s}");
+                assert_eq!(edge, 0);
                 assert_eq!(w.material(x, 0, 5), PILLAR);
-                whole += 1;
-            } else if s > 2 {
-                sagged += 1;
+                pillars += 1;
+            } else if edge > 0 {
+                chipped += 1;
             }
-            assert!((1..=8).contains(&s) || pos == 0, "{s}");
         }
-        assert_eq!(whole, 512);
-        assert!(sagged > 3000, "{sagged}");
-        assert!(widths.len() > 6 && *widths.first().unwrap() >= 22 && *widths.last().unwrap() <= 42);
+        assert_eq!(pillars, 341);
+        assert!((500..6000).contains(&chipped), "{chipped}");
+        assert!(widths.len() > 6 && *widths.first().unwrap() >= 36 && *widths.last().unwrap() <= 60);
+    }
+
+    #[test]
+    fn panels_are_wider_than_tall() {
+        let w = walls();
+        for bay in 0..50 {
+            for half in 0..2 {
+                let panel = bay * 2 + half;
+                let height = COURSE_MIN + (w.hash(0x636f_7572, panel, 0, 0) % COURSE_SPREAD) as i32;
+                assert!(height <= 11 && height < 36 / 2 - 1);
+            }
+        }
     }
 
     #[test]
