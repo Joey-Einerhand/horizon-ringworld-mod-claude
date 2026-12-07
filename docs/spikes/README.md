@@ -52,7 +52,7 @@ have no direct port. Re-run it after any repin.
 ## S4 – noise coordinate remapping → **needs upstream**
 - Horizon decodes density JSON (`horizon-world/src/worldgen/density.rs`) into `horizon_core::density::graph`
   (`GraphNode::Noise`, `OffsetNoise`, `BlendedNoise`, …), so one graph feeds terrain, climate/biomes, aquifers and
-  far terrain. Remapping X/Z at its noise leaves is the exact RingWorld `ANNULAR_COMPLETE_V2` behaviour.
+  far terrain. Remapping X/Z at its noise leaves gives the annular terrain mapping.
 - Mod density function types exist but **cannot take other density functions as inputs** and get no noise API, so a
   wrapper node is impossible today. A custom chunk generator could re-implement terrain with `horizon_core::noise`
   (shipped in the SDK), but surface rules, carvers and aquifers would still sample unmapped coordinates → visible seam.
