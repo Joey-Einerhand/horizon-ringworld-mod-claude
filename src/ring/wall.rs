@@ -1,9 +1,10 @@
-//! The ring's walls: hull plating. Each wall is cut into structural bays round the ring, about 48
+//! The ring's walls: hull plating. Each wall is cut into structural bays round the ring, about 32
 //! blocks wide but each a little different, with a polished basalt pillar at each bay's start. A tuff
-//! rib splits every bay into two panels, and each panel is laid in courses of its own height, 6 to
-//! 11 blocks, with tuff ribs between them: wide, low plates, and no two panels line up. Each course
-//! is deepslate: bricks, tiles or polished, plain or mottled with a second kind, with a speckle of
-//! cracked blocks and now and then a sea lantern on a face. A cap band runs along the top, whole
+//! rib splits every bay into two panels, and each panel is laid in courses of its own height, 10 to
+//! 14 blocks, with tuff ribs between them: plates about four wide to three tall, and no two panels
+//! line up. Each course is deepslate: bricks, tiles or polished, plain or mottled with a second kind,
+//! with stray blocks of basalt, tuff and cracked deepslate strewn through it and now and then a sea
+//! lantern on a face. A cap band of mixed deepslate and basalt runs along the top, whole
 //! but for a block or two chipped off its edges here and there.
 //!
 //! The pass that turns freshly generated chunks into ring (`plan_chunk`) also lives here: it clears
@@ -26,7 +27,14 @@ pub const OVERHANG: i32 = 8;
 
 const PILLAR: &str = "minecraft:polished_basalt";
 const RIB: &str = "minecraft:tuff_bricks";
-const CAP: &str = "minecraft:polished_deepslate";
+/// The cap's blocks with their weight out of 100.
+const CAP: [(&str, u64); 5] = [
+    ("minecraft:polished_deepslate", 40),
+    ("minecraft:deepslate_tiles", 22),
+    ("minecraft:deepslate_bricks", 16),
+    ("minecraft:polished_basalt", 12),
+    ("minecraft:cracked_deepslate_tiles", 10),
+];
 const LAMP: &str = "minecraft:sea_lantern";
 /// Panel materials with their weight out of 100, and each one's cracked form.
 const PANELS: [(&str, u64, &str); 3] = [
@@ -37,13 +45,22 @@ const PANELS: [(&str, u64, &str); 3] = [
 
 /// About how wide a bay is: the bays share the circumference evenly, so the seam closes, and each
 /// boundary then moves up to `BAY_JITTER` either way.
-const BAY: i32 = 48;
-const BAY_JITTER: u64 = 6;
+const BAY: i32 = 32;
+const BAY_JITTER: u64 = 4;
 /// A course's height: `COURSE_MIN` plus up to `COURSE_SPREAD - 1`.
-const COURSE_MIN: i32 = 6;
-const COURSE_SPREAD: u64 = 6;
+const COURSE_MIN: i32 = 10;
+const COURSE_SPREAD: u64 = 5;
 /// Courses out of 100 laid in one material; the rest are mottled with a second.
-const PLAIN: u64 = 35;
+const PLAIN: u64 = 25;
+/// Panel blocks out of 100 that are a stray block instead, picked from `STRAYS` by weight.
+const STRAY: u64 = 16;
+const STRAYS: [(&str, u64); 5] = [
+    ("minecraft:polished_basalt", 30),
+    ("minecraft:tuff_bricks", 22),
+    ("minecraft:deepslate_tiles", 18),
+    ("minecraft:deepslate_bricks", 18),
+    ("minecraft:cracked_deepslate_tiles", 12),
+];
 /// Cracked blocks per hundred panel blocks.
 const CRACKED: u64 = 5;
 /// One face block in this many is a sea lantern.
@@ -84,7 +101,9 @@ impl Walls {
 
     /// Every block the walls and floor are built from.
     pub fn palette() -> Vec<&'static str> {
-        let mut all = vec![PILLAR, RIB, CAP, LAMP];
+        let mut all = vec![PILLAR, RIB, LAMP];
+        all.extend(CAP.map(|c| c.0));
+        all.extend(STRAYS.map(|c| c.0));
         for (block, _, cracked) in PANELS {
             all.extend([block, cracked]);
         }
@@ -169,7 +188,13 @@ impl Walls {
     /// nothing had fallen.
     pub fn material(&self, x: i32, y: i32, depth: i32) -> &'static str {
         if y >= self.ring.wall_top() - CAP_LAYERS {
-            return CAP;
+            let mut roll = self.hash(0x6361_7073, self.ring.wrap_x(x), y, depth) % 100;
+            for (block, weight) in CAP {
+                if roll < weight {
+                    return block;
+                }
+                roll -= weight;
+            }
         }
         let (bay, pos, width) = self.bay_of(x);
         if pos == 0 {
@@ -202,6 +227,15 @@ impl Walls {
             let second = Self::panel_material(looks >> 20);
             if (cell >> 12) % 100 < 20 + (looks >> 40) % 26 {
                 pick = second;
+            }
+        }
+        if (cell >> 32) % 100 < STRAY {
+            let mut roll = (cell >> 40) % 100;
+            for (block, weight) in STRAYS {
+                if roll < weight {
+                    return block;
+                }
+                roll -= weight;
             }
         }
         if (cell >> 24) % 100 < CRACKED { pick.2 } else { pick.0 }
@@ -369,19 +403,20 @@ mod tests {
                 chipped += 1;
             }
         }
-        assert_eq!(pillars, 341);
+        assert_eq!(pillars, 512);
         assert!((500..6000).contains(&chipped), "{chipped}");
-        assert!(widths.len() > 6 && *widths.first().unwrap() >= 36 && *widths.last().unwrap() <= 60);
+        assert!(widths.len() > 6 && *widths.first().unwrap() >= 24 && *widths.last().unwrap() <= 40);
     }
 
     #[test]
-    fn panels_are_wider_than_tall() {
+    fn panels_are_about_four_by_three() {
         let w = walls();
         for bay in 0..50 {
             for half in 0..2 {
                 let panel = bay * 2 + half;
                 let height = COURSE_MIN + (w.hash(0x636f_7572, panel, 0, 0) % COURSE_SPREAD) as i32;
-                assert!(height <= 11 && height < 36 / 2 - 1);
+                // About four wide (half a bay) to three tall.
+                assert!((10..=14).contains(&height));
             }
         }
     }
@@ -415,6 +450,8 @@ mod tests {
         assert!(share(PILLAR) > 0.02 && share(RIB) > 0.08);
         assert!(share(LAMP) > 0.0 && share(LAMP) < 0.005);
         assert!(counts.keys().all(|b| Walls::palette().contains(b)));
+        let top: std::collections::BTreeSet<_> = (0..64).map(|x| w.material(x, 148, 3)).collect();
+        assert!(top.len() >= 4, "{top:?}");
     }
 
     #[test]
