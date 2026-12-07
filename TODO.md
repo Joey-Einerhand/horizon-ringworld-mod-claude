@@ -369,6 +369,8 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
 
 ## 6. Upstream (Horizon)
 
-Engine PRs are drafted in `docs/upstream/SUBMIT.md`, to post when horizon-rust/horizon is reachable again
-(it was 404 under a spam rate limit): #20415 structure markers, #20416 coordinate map, #20417 world warp, and
-new ones for periodic levels, the chunk shaper and the far lattice. Posting needs the user's go-ahead.
+Horizon is on GitLab now (`gitlab.com/horizon-rust/horizon`). State in `docs/upstream/SUBMIT.md`. Draft MRs
+from the fork `Joey-Einerhand/horizon`, opened 2026-12-07 with main merged: !21380 structure markers, !21381
+coordinate map, !21382 world warp (these replace !20415–!20417, whose source branches couldn't be updated),
+!21383 chunk shaper (#21342), !21384 far lattice (#21343). Periodic levels waits for a maintainer on the
+proposal #20413. Each draft is marked ready once its `pr_ready` block is in.

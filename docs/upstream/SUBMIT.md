@@ -1,50 +1,29 @@
-# Ready to submit to horizon-rust/horizon
+# Engine MRs for horizon-rust/horizon (GitLab)
 
-Everything the mod needs from the engine, as pull requests to open or update once
-horizon-rust/horizon is reachable again (it went 404 on 2026-11-24 under a spam rate limit).
-Each branch is in `E:\horizon` and on the fork (`Joey-Einerhand/horizon`), every local head pushed on
-2026-11-26, and all of them are merged into `ringworld/dev` (`f840c82044`), which is what the mod builds
-against (dev doesn't have coordinate-map's newer main merge yet; merge it in when you next build
-the engine).
+Horizon moved from GitHub to GitLab in December 2026. On 2026-12-07 every branch below got
+`origin/main` merged in (`d6a032a79b`; never rebase), was pushed to the GitLab fork (`git push gl <branch>`,
+`gitlab.com/Joey-Einerhand/horizon`) and opened as a draft MR. The branches live in `E:\horizon`'s worktrees
+(`E:\horizon-sm`, `-cm`, `-cs`, `-fl`, `-pl`, `-ww`). Before marking a draft ready, run `tools/pr_ready.py` on
+its head in WSL (`~/horizon`, see DEVELOPMENT.md) and replace the Self-check placeholder with the block.
 
-Every branch is based on `origin/main` at `3e49ea536b` (world-warp is based on `2e7d2c6bb6`), the
-last main we could fetch, except coordinate-map: on 2026-11-24 a maintainer (rdbtCVS) pushed to it a
-merge of `origin/main` up to `9c197a46d6` and a `launcher/Cargo.lock` update; that is merged back in
-(`5d68b89575`, `cargo check -p horizon-world --tests` clean). Expect the same on the other open PRs, so
-fetch the fork's branch before pushing any of them (a partial clone needs
-`git -c fetch.negotiationAlgorithm=noop fetch fork <branch>` there). Before posting anything:
+| # | MR | Branch | Issue | State |
+|---|---|---|---|---|
+| 1 | !21380 structure markers (replaces !20415) | `ringworld/structure-markers` | #20410 | draft; review done on !20415 |
+| 2 | !21381 coordinate map (replaces !20416) | `ringworld/coordinate-map` | #20411 | draft; review done on !20416, hook-move note posted there |
+| 3 | !21382 world warp (replaces !20417) | `ringworld/world-warp` | #20412 | draft; the eight review replies and the outside-diff note posted on !20417 |
+| 4 | periodic levels | `ringworld/periodic-levels` | #20413 (proposal) | merge with main done; ask on #20413 before opening |
+| 5 | !21383 chunk shaper | `ringworld/chunk-shaper` | #21342 (claimed) | draft |
+| 6 | !21384 far lattice | `ringworld/far-lattice` | #21343 (claimed) | draft |
 
-1. `git fetch origin`, then on each branch run `git merge origin/main` (never rebase: maintainers may
-   have pushed to the open PRs). Resolve, build, and rerun the touched crates' tests.
-2. In WSL, run `mold -run python3 tools/pr_ready.py --base origin/main` with `CARGO_BUILD_JOBS=6`
-   (see DEVELOPMENT.md "Upstream changes") and paste its block into Self-check.
-3. Follow the posting rules: comments start with `🤖 Agent:`; a PR body ends with one
-   `🤖 Agent: <model> via <tool>: <what>` line; no `Co-Authored-By` line in the commits; tick "Allow
-   edits by maintainers"; don't mention the mod in other people's threads.
-4. Push with
-   `git -c credential.helper= -c "credential.helper=!'/c/Program Files/GitHub CLI/gh.exe' auth git-credential" push fork <branch>`.
+Merge notes from 2026-12-07: chunk-shaper's flat generator now builds its pipeline separately
+(`flat_pipeline`), so `chunk_shaper: None` went into `flat()` and two new test constructors. World-warp's
+`jitter` takes main's `pack` flag before `view_proj` and keeps the warp last; the pack-only path sets a zero
+`motion`. Periodic-levels' ticket levels now propagate incrementally (`advance`/`rebuild`): both work on the
+tickets with their seam images (`with_images`) and keep the canonical tickets in `sources`; the block-entity
+map is main's `revised::Revised`.
 
-| # | PR | Branch (head) | Size vs base | Issue | State |
-|---|---|---|---|---|---|
-| 1 | #20415 structure markers | `ringworld/structure-markers` (`122750197d`) | 12 files, +317 −8 | #20410 | open; nothing to change |
-| 2 | #20416 coordinate map | `ringworld/coordinate-map` (`5d68b89575`) | 17 files, +578 −40 vs `9c197a46d6` | #20411 | open; hook move and the maintainer's main merge pushed |
-| 3 | #20417 world warp | `ringworld/world-warp` (`0decf9bb12`) | 38 files, +750 −66 | #20412 | open; merge main, answer review |
-| 4 | **new** periodic levels | `ringworld/periodic-levels` (`89198b50fc`) | 44 files, +1605 −129 | #20413 (proposal) | to open |
-| 5 | **new** chunk shaper | `ringworld/chunk-shaper` (`4c49240ed8`) | 14 files, +338 −10 | none yet | issue + PR to open |
-| 6 | **new** far lattice | `ringworld/far-lattice` (`0062d43105`) | 2 files, +112 −2 | none yet | issue + PR to open |
-
-Merge order that avoids conflicts: 1, 2, 5, then 3 and 4 in any order; 6 stands alone (it touches only
-`lod_grid` and the mod-density tests, and merged into dev without a conflict). 1, 2 and 5 each add the same two
-`horizon-world` dependencies (`horizon-mod-api-macros`, `horizon-engine-slots`), and git merges the
-identical lines cleanly. Both 2 and 5 edit `OverworldGenerator::for_world_with_settings`; the
-resolved form is in `ringworld/dev` (commit `17c083ca09`):
-
-```rust
-let coordinate_map = super::coordinate_map::coordinate_map_for(dimension, seed);
-let mut generator = Self::from_stem(data, seed, &stem, with_structures, regions, None, coordinate_map)?;
-generator.chunk_shaper = super::chunk_shaper::chunk_shaper_for(dimension, seed);
-Ok(generator)
-```
+The sections below are the texts as drafted for GitHub in November, kept for reference (the replies in
+section 3 are posted).
 
 ---
 

@@ -9,7 +9,7 @@ session's context is lost.
 |---|---|
 | This mod | `D:\Code\GitAndGithub\Horizon-Ringworld` (git, AGPL-3.0); remote `origin` = Joey-Einerhand/horizon-ringworld-mod-claude (private), branch `main` |
 | Horizon checkout (reference, upstream drafts) | `D:\Code\GitAndGithub\horizon` (origin = horizon-rust/horizon, fork = Joey-Einerhand/horizon over HTTPS) |
-| Horizon in WSL (PR checks) | Ubuntu 22.04, `~/horizon` (remotes origin + fork), Python 3.12 at `~/bin/python3` (uv), Rust in `~/.cargo` |
+| Horizon in WSL (MR checks) | Ubuntu 22.04, `~/horizon` (recloned 2026-12-07 from GitLab, blob:none; remotes origin + gl), Python 3.12 at `~/bin/python3` (uv), Rust in `~/.cargo` |
 | Launcher | `$env:LOCALAPPDATA\Programs\Horizon Launcher\horizon-launcher.exe` (not on PATH) |
 | Dev instance | `Ringworld Dev`, kept on `nightly-2026-11-20-0a875da` |
 | Vanilla data | `D:\...\horizon\.local` (regenerate: `horizon-prepare --prepare --server-jar .local/server-26.3.jar`, `horizon-prepare sounds`, `python tools/port_ledger.py build`; Java 25 at `C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`) |
@@ -153,6 +153,15 @@ folders under `release/build` after any move.
 
 ## Upstream changes (horizon-rust/horizon)
 
+Horizon is on GitLab since December 2026 (`gitlab.com/horizon-rust/horizon`, project id 89912221); use
+`glab` (`C:\Program Files\glab\glab.exe`, signed in as Joey-Einerhand, git credentials through it), never
+`gh`. `E:\horizon` (and `D:\Code\GitAndGithub\horizon`) have `origin` = GitLab; our branches push to the
+GitLab fork, remote `gl` = `gitlab.com/Joey-Einerhand/horizon` (project id 89992218). The old `fork` remote
+is the GitHub fork, kept for history. Migrated MRs keep their source branch inside the upstream project
+(`github/fork/Joey-Einerhand/...`), where we can't push: such an MR is replaced by a new one from `gl`.
+Open an MR with `glab api -X POST projects/89992218/merge_requests --input <json>` (`target_project_id`
+89912221, `allow_collaboration` true); labels can't be set by us.
+
 Status and texts: `docs/upstream/README.md`. Rules from Horizon's CONTRIBUTING/AGENTS:
 
 1. Open an issue (or use one), comment `🤖 Agent: /claim`. A proposal (`proposal(...)`) is not claimed.
@@ -166,18 +175,19 @@ Status and texts: `docs/upstream/README.md`. Rules from Horizon's CONTRIBUTING/A
    (load 100+, the VM stopped answering). The PC has 32 GB and Windows keeps ~10 GB, so don't build the mod on
    Windows while a check runs in WSL. A hung VM: `wsl --shutdown` (the repo on its disk survives).
    Failures that also occur on `main` are pre-existing: say so in the PR with the evidence.
-4. Push to the fork, open a draft PR (`Fixes #N`, template filled, "Allow edits by maintainers"), mark it ready
+4. Push to the fork (`git push gl <branch>`), open a draft MR (`Fixes #N`, template filled, "Allow commits from members"), mark it ready
    once the block is in. Never rebase or force-push after a maintainer pushes; `git merge origin/main` instead.
 5. Agent posts start with `🤖 Agent:`; PR bodies end with `🤖 Agent: <model> via <tool>: <what>`. No
    `Co-Authored-By` for the agent in commits.
 6. Don't mention the mod in other people's threads unless it matters there.
-7. CI from a fork waits for a maintainer's "Approve and run"; try runs (`gh workflow run checks`) are for
-   org members only.
+7. CI on a fork's MR runs once a maintainer has read the change.
+8. Checking several engine worktrees on Windows: give each its own `CARGO_TARGET_DIR`. A shared one let cargo
+   reuse another worktree's `horizon-core` and report errors that weren't there (2026-12-07).
 
 ## Safety notes
 
 - Never `git worktree remove --force` a worktree that holds a junction: it deletes the junction's target.
   Copy data into worktrees instead of linking (it happened once to `horizon\.local`).
 - `play-offline.bat` / `.ps1` in the Horizon checkout are the user's untracked files: never commit them.
-- `gh` lives at `C:\Program Files\GitHub CLI\gh.exe`; push with
-  `git -c credential.helper= -c "credential.helper=!'/c/Program Files/GitHub CLI/gh.exe' auth git-credential" push fork <branch>`.
+- Engine pushes go to GitLab (`git push gl <branch>`), authenticated through `glab`; `gh` is only for the
+  mod's own GitHub repository.

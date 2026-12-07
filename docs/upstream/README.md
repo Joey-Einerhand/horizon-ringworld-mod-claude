@@ -1,15 +1,13 @@
 # Upstream drafts for Horizon
 
-**Current state and what to post: [SUBMIT.md](SUBMIT.md)** (five PRs, 2026-11-25). The text below is the
-2026-11-23 history of U1–U4.
+**Current state and what to post: [SUBMIT.md](SUBMIT.md).** Horizon moved from GitHub to GitLab
+(`gitlab.com/horizon-rust/horizon`) in December 2026; issues and MRs kept their numbers, and the
+GitHub links below no longer work (use `https://gitlab.com/horizon-rust/horizon/-/issues/<n>`).
+The text below is the 2026-11-23 history of U1–U4.
 
-Issues (opened 2026-11-23, claimed by Joey-Einerhand):
-[U4 #20410](https://github.com/horizon-rust/horizon/issues/20410) ·
-[U1 #20411](https://github.com/horizon-rust/horizon/issues/20411) ·
-[U3 #20412](https://github.com/horizon-rust/horizon/issues/20412) ·
-[U2 proposal #20413](https://github.com/horizon-rust/horizon/issues/20413).
-Draft PRs: #20415 (U4, stronghold marker only), #20416 (U1), #20417 (U3).
-Branches (rebased on origin/main): `ringworld/structure-markers`, `ringworld/coordinate-map`, `ringworld/world-warp`.
+Issues (opened 2026-11-23, claimed by Joey-Einerhand): U4 #20410 · U1 #20411 · U3 #20412 ·
+U2 proposal #20413. The first MRs (!20415 U4, !20416 U1, !20417 U3) were closed on 2026-12-07 and
+continue as !21380, !21381 and !21382 from the GitLab fork.
 
 The engine changes Horizon-Ringworld needs, drafted on the local branch `ringworld/upstream-drafts`
 of `D:\Code\GitAndGithub\horizon` (from `main` at `0d52defdef`). **Nothing is committed, pushed or
