@@ -47,6 +47,22 @@ const SPREAD_MAX: f32 = 0.35;
 /// ([`Belt::terrain`]): the biome reads the belt's narrow climate, the land's shape a looser copy, so
 /// a core's ground still has hills and valleys.
 pub const TERRAIN_SPREAD: f32 = 0.45;
+/// The erosion the terrain's copy aims a core at ([`Belt::terrain`]): as near this as the biome's
+/// entries allow. A core's point sits wherever it is safest from cave biomes, which for most land is
+/// erosion near -0.8; vanilla's terrain raises such ground into a plateau with a cliff round it.
+const TERRAIN_EROSION: f32 = 0.0;
+/// How far borders wander, in blocks: x is pushed back and forth by a noise over x and z before the
+/// belt is read, so a border winds and sends lobes into its neighbours instead of running straight
+/// across the band.
+const WARP: f32 = 110.0;
+/// The noise sum is stretched by this before use.
+const WARP_STRETCH: f32 = 2.2;
+/// Over how many blocks past a core's edge the wander grows to [`WARP`]; cores stay put.
+const WARP_RAMP: f32 = 48.0;
+/// The wander's noise: cells along the ring (blocks, dividing every circumference) and across it,
+/// and weights. Long along the ring so the push changes slowly there and a border keeps one line
+/// that winds across the band (the finest octave folds it now and then: a patch of the neighbour).
+const WARP_OCTAVES: [(i32, i32, f32); 3] = [(256, 96, 0.5), (128, 48, 0.3), (64, 24, 0.2)];
 /// The axes the terrain reads its own copy of (erosion, weirdness).
 pub const TERRAIN_AXES: [usize; 2] = [3, 4];
 /// The depth of a valley the surface biome must still win in (unless a cave rides on it).
@@ -267,6 +283,23 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// Value noise in -1..1 on a grid of `cx` × `cz` blocks that repeats every `period` blocks along x.
+fn lap_noise(x: i32, z: i32, [cx, cz]: [i32; 2], period: i32, seed: u64) -> f32 {
+    let cells = (period / cx).max(1);
+    let x = x.rem_euclid(period);
+    let (ix, iz) = (x.div_euclid(cx), z.div_euclid(cz));
+    let (tx, tz) = ((x - ix * cx) as f32 / cx as f32, (z - iz * cz) as f32 / cz as f32);
+    let corner = |cx: i32, cz: i32| {
+        let h = mix(seed ^ (cx.rem_euclid(cells) as u64).wrapping_mul(0x9E37_79B9) ^ (cz as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F));
+        (h >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+    };
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (sx, sz) = (smooth(tx), smooth(tz));
+    let a = corner(ix, iz) + (corner(ix + 1, iz) - corner(ix, iz)) * sx;
+    let b = corner(ix, iz + 1) + (corner(ix + 1, iz + 1) - corner(ix, iz + 1)) * sx;
+    a + (b - a) * sz
+}
+
 /// The temperature band vanilla's builder sorts biomes into (0 frozen … 4 hot).
 fn band(t: f32) -> usize {
     [-0.45, -0.15, 0.2, 0.55].iter().filter(|edge| t >= **edge).count()
@@ -371,26 +404,59 @@ impl Belt {
     pub fn at_xz(&self, axis: usize, x: i32, z: i32) -> (f32, f32) {
         match self.band {
             Some([lo, hi]) if (z < lo || z > hi) && OUTSIDE_AXES[axis] => (OUTSIDE_VALUE, 0.0),
-            _ => self.at(axis, x),
+            _ => self.at(axis, self.warp(x, z)),
         }
     }
 
-    /// The belt's value on `axis` and the weight of vanilla's noise, at block `x`.
-    pub fn at(&self, axis: usize, x: i32) -> (f32, f32) {
+    /// Where the belt is read for column (`x`, `z`): `x` pushed along the ring by up to [`WARP`]
+    /// blocks, nothing in a core. The noise repeats every lap.
+    pub fn warp(&self, x: i32, z: i32) -> i32 {
+        let Some((i, off)) = self.locate(x) else { return x };
+        let seg = &self.segments[i];
         let n = self.segments.len();
-        if n == 0 || self.circumference <= 0 {
-            return (0.0, 1.0);
+        let half_len = seg.len as f32 / 2.0;
+        let from_centre = off as f32 + 0.5 - half_len;
+        let other = if from_centre < 0.0 { &self.segments[(i + n - 1) % n] } else { &self.segments[(i + 1) % n] };
+        // Blocks to the nearer core, this segment's or the neighbour's (the same from both sides of
+        // a border, so the wander never jumps there).
+        let to_core = (from_centre.abs() - seg.core_half() as f32)
+            .min(half_len - from_centre.abs() + other.len as f32 / 2.0 - other.core_half() as f32);
+        let past = (to_core / WARP_RAMP).clamp(0.0, 1.0);
+        let amount = WARP * past * past * (3.0 - 2.0 * past);
+        if amount <= 0.0 {
+            return x;
+        }
+        let first = &self.segments[0];
+        let seed = mix(first.start as u64 ^ ((self.segments.len() as u64) << 32) ^ 0x3A9);
+        let n: f32 = WARP_OCTAVES
+            .iter()
+            .enumerate()
+            .map(|(o, &(cx, cz, w))| w * lap_noise(x, z, [cx, cz], self.circumference, seed ^ o as u64))
+            .sum();
+        // Summed value noise mostly stays within ±0.4: stretched to fill -1..1.
+        x + (amount * (n * WARP_STRETCH).clamp(-1.0, 1.0)).round() as i32
+    }
+
+    /// The segment holding `x` and how far into it `x` lies.
+    fn locate(&self, x: i32) -> Option<(usize, i32)> {
+        if self.segments.is_empty() || self.circumference <= 0 {
+            return None;
         }
         let c = self.circumference;
         let first = self.segments[0].start;
-        // Position along the ring from the first segment's start.
         let pos = (x - first).rem_euclid(c);
         let i = self
             .segments
             .partition_point(|s| (s.start - first).rem_euclid(c) <= pos)
             .saturating_sub(1);
+        Some((i, pos - (self.segments[i].start - first).rem_euclid(c)))
+    }
+
+    /// The belt's value on `axis` and the weight of vanilla's noise, at block `x`.
+    pub fn at(&self, axis: usize, x: i32) -> (f32, f32) {
+        let Some((i, off)) = self.locate(x) else { return (0.0, 1.0) };
+        let n = self.segments.len();
         let seg = &self.segments[i];
-        let off = pos - (seg.start - first).rem_euclid(c);
         let half_len = seg.len as f32 / 2.0;
         let core = seg.core_half() as f32;
         // From the centre: u blocks; s 0 at the core's edge, 1 at the border.
@@ -456,10 +522,19 @@ impl Belt {
     }
 
     /// The belt the terrain's shape reads: the same, with at least [`TERRAIN_SPREAD`] of vanilla's noise
-    /// on [`TERRAIN_AXES`].
-    pub fn terrain(&self) -> Belt {
+    /// on [`TERRAIN_AXES`], and each core's erosion as near [`TERRAIN_EROSION`] as one of its biome's
+    /// surface entries (`table`) allows, so ordinary land lies at ordinary heights.
+    pub fn terrain(&self, table: &[Entry]) -> Belt {
         let mut out = self.clone();
         for s in &mut out.segments {
+            let nearest = table
+                .iter()
+                .filter(|e| e.biome == s.biome && e.surface())
+                .map(|e| TERRAIN_EROSION.clamp(e.ranges[3][0], e.ranges[3][1]))
+                .min_by(|a, b| (a - TERRAIN_EROSION).abs().total_cmp(&(b - TERRAIN_EROSION).abs()));
+            if let Some(e) = nearest {
+                s.point[3] = e;
+            }
             for k in TERRAIN_AXES {
                 s.spread[k] = s.spread[k].max(TERRAIN_SPREAD);
             }
@@ -773,6 +848,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn borders_wander_but_cores_stay_and_laps_repeat() {
+        let belt = Belt::plan(&table(), &RingOptions::default(), 16384, 7);
+        let mut moved = 0;
+        for s in &belt.segments {
+            for z in [-90, 0, 90] {
+                // Nothing moves in a core.
+                assert_eq!(belt.warp(s.centre(), z), s.centre());
+                let border = s.start + s.len;
+                let w = belt.warp(border, z);
+                assert_eq!(belt.warp(border + 16384, z), w + 16384);
+                assert!((w - border).abs() <= WARP as i32);
+                moved += ((w - border).abs() > 10) as i32;
+                // Along the ring the push changes gently (a border may fold now and then, no more).
+                for x in border - 60..border + 60 {
+                    assert!((belt.warp(x + 1, z) - belt.warp(x, z) - 1).abs() <= 3, "{x} {z}");
+                }
+            }
+        }
+        assert!(moved > belt.segments.len() as i32, "borders barely move: {moved}");
     }
 
     #[test]

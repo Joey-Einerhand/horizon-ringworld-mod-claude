@@ -789,7 +789,7 @@ pub fn belt_entries(
             out.push(("densities".to_owned(), PRELIMINARY.to_owned(), preliminary.to_string()));
         }
         // The land's shape reads looser copies of erosion and weirdness.
-        let terrain = belt.terrain();
+        let terrain = belt.terrain(used);
         let mut renames = Vec::new();
         for k in crate::belt::TERRAIN_AXES {
             let id = crate::belt::DENSITIES[k];

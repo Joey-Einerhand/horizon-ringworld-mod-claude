@@ -159,14 +159,17 @@ Every slider has a **mark at its default**, and every option's default is writte
       thread at coarse cells (no chunks generated), with a progress bar. Regenerates when the seed or an
       option that changes terrain changes.
       Done (2026-12-03): the Ring tab's **Preview seed** opens the view in the
-      options screen (drag turns, scroll zooms, Back / Escape returns). The game crate's `seed-preview`
+      options screen (drag turns, scroll zooms; the editor's own Done and Cancel stay live under it: Cancel
+      returns to the options, Done closes the editor). The game crate's `seed-preview`
       module (`src/seed_preview_native.rs`) builds an Overworld generator over
       `generator::preview_entries` (the ring's final_density, climate, depth and terrain overrides for the
       options; no structures, no data packs) with the ring's noise map set for that thread only
       (`with_preview_noise`), and worker threads sample `surface_sample` at 16-block cells (coarser past
       40 000 cells), coloured like the Atlas (`atlas::map::cell_of`) and drawn with the Atlas's faces. The
       key is the seed plus every option but the structures. With the seed box empty it previews a random stand-in
-      seed and leaves the box alone (the world gets its own random seed; chosen 2026-12-07).
+      seed and Done reads **Use seed**: it puts that seed in the box and closes the editor (2026-12-07; Back
+      dropped, it did what Cancel does). Until then Done and Cancel were dead under the preview, which
+      swallowed every click.
       Checked on seed 97: the generator in a few seconds, the ring in ~20 s; the preview matches the
       created world's Atlas stretch for stretch; turning, zooming, Back and the empty-seed stand-in work.
 
@@ -223,6 +226,17 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       (older rings keep the old fade); (2) the core's climate point sat 0.05 from Lush Caves' humidity, and
       vanilla picks the nearest entry, so any valley 0.2 deep turned to Lush Caves. Core points now keep
       clear of unwanted caves, and the audit checks each core biome still wins in a valley 0.3 deep.
+- [x] **Fixed (2026-12-07): borders ran straight across the band; cliffs round plateaus.**
+      - *Borders:* the belt is read at x pushed along the ring by a noise over x and z (`Belt::warp`, up to
+        110 blocks, cells 256/128/64 along the ring and 96/48/24 across it, repeating every lap, nothing in a
+        core), so a border winds across the band and now and then leaves a pocket of the neighbour.
+      - *Cliffs then a plateau:* the core points sit wherever they are safest from cave biomes, which for
+        most land (plains, forests, savanna, badlands…) is erosion ≈ −0.84; vanilla's terrain lifts such
+        ground into a plateau, and the ramp to a neighbour at erosion +0.5 became a cliff. The terrain's
+        erosion copy now aims each core at erosion 0 as near as one of its biome's entries allows
+        (`TERRAIN_EROSION`; peaks keep −0.375, windswept +0.45); the biome still reads the pinned point.
+        Same-seed comparison: cliffs and ravines gone; the water at borders is vanilla's own
+        continentalness mixing in and was there before.
 - [x] **Fixed (2026-12-03): play-test feedback** on seed `-5956986707286621066`:
       - *Biomes started and stopped abruptly, cores were flat.* Cores are now 30 % of a segment (at least
         40 blocks either side of its centre) and keep as much of vanilla's noise as their biome's entry has
