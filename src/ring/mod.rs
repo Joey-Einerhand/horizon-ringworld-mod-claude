@@ -1,24 +1,16 @@
-//! The ring's pure model: geometry, settings, rim styles, sky, layout validation and the terrain-noise
-//! mapping. Nothing here touches the game, so all of it is unit tested with `cargo test`.
-//!
-//! Most files are ported from RingWorld by Delaser and stay under MPL-2.0 (see each file's header and
-//! `NOTICE`); this file is the mod's own (AGPL-3.0).
+//! The ring itself, apart from the game: its measures (`layout`), where its terrain noise reads
+//! (`noise_map`), its walls (`wall`), the config file (`config`) and the properties text its files
+//! are written in (`properties`). Nothing here touches the game, so all of it is unit tested.
 
 pub mod config;
-pub mod geometry;
-pub mod monument;
-pub mod noise_mapping;
-pub mod persist;
-pub mod report;
-pub mod rim;
-pub mod settings;
-pub mod sky;
-pub mod wall_pattern;
-pub mod wall_style;
+pub mod layout;
+pub mod noise_map;
+pub mod properties;
+pub mod wall;
 
-pub use geometry::{DAabb, DVec3, RingGeometry};
+pub use layout::Ring;
 
-/// A refused ring layout, setting or saved value, with the reason.
+/// A refused ring layout or saved value, with the reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RingError(String);
 

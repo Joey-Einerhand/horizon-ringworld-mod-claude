@@ -140,7 +140,7 @@ pub fn want(seed: i64, opts: &RingOptions) {
         Ok(settings) => {
             let shape = crate::generator::Shape::of(&settings);
             Ring {
-                circumference: settings.circumference_blocks() as f32,
+                circumference: settings.circumference as f32,
                 min_z: shape.min_z as f32,
                 max_z: shape.max_z as f32,
                 thickness: shape.thickness as f32,

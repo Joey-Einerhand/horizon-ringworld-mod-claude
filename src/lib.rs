@@ -1,7 +1,7 @@
 //! Horizon-Ringworld: the Overworld as a ring. The launcher compiles this crate against the pinned
 //! game and calls the hooks below (docs/modding/src/start/writing-hooks.md in the Horizon repo).
 //!
-//! `ring` is the pure model (mostly ported from RingWorld, MPL-2.0); `state` holds what the running
+//! `ring` is the pure model; `state` holds what the running
 //! game has loaded; this file connects them to the game.
 
 use mod_api::{
@@ -26,7 +26,7 @@ pub mod preset;
 pub mod ring;
 mod state;
 
-use ring::{RingError, config::RingWorldConfig, persist, settings::RingWorldSettings};
+use ring::{Ring, RingError, wall::Walls};
 
 pub const MOD_ID: &str = "ringworld";
 /// The mod's version, as in `horizon-mod.toml` and `Cargo.toml` (the launcher's rustc sets no
@@ -81,10 +81,10 @@ impl Hooks for Mod {
         );
     }
 
-    /// `config/ringworld.properties`, RingWorld's bootstrap file, written with the defaults when missing.
+    /// `config/ringworld.properties`, the sizes for new worlds nobody picks options for, written
+    /// with the defaults when missing.
     fn register_configs(&self, _: HostSide, event: &mut RegisterConfigsEvent<'_>) {
-        let default = RingWorldConfig::default()
-            .to_properties("RingWorld bootstrap settings. Change before first world load only.");
+        let default = ring::config::Config::default().to_properties();
         event
             .configs
             .push(Config::new(MOD_ID, ConfigKind::Common, &default).file(ring::config::FILE_NAME));
@@ -92,13 +92,13 @@ impl Hooks for Mod {
 
     fn config_loading(&self, _: HostSide, event: &mut ConfigLoadingEvent<'_>) {
         if event.config.mod_id == MOD_ID {
-            state::set_config(RingWorldConfig::parse(&event.config.text));
+            state::set_config(ring::config::Config::parse(&event.config.text));
         }
     }
 
     fn config_reloading(&self, _: HostSide, event: &mut ConfigReloadingEvent<'_>) {
         if event.config.mod_id == MOD_ID {
-            state::set_config(RingWorldConfig::parse(&event.config.text));
+            state::set_config(ring::config::Config::parse(&event.config.text));
         }
     }
 
@@ -119,7 +119,7 @@ impl Hooks for Mod {
             return Flow::Continue;
         }
         // Vanilla's spawn search could settle outside the band, over the void: spawn on the band's centre
-        // line instead (RingWorld's bootstrap spawn). New players still land on a safe surface around it.
+        // line instead. New players still land on a safe surface around it.
         // With a biome belt: the chosen spawn biome's segment, or a land segment for Random.
         let spawn_x = belt::current().and_then(|(belt, _)| {
             let config = state::config().ok()?;
@@ -303,7 +303,7 @@ impl Hooks for Mod {
         if wanted {
             bump(&QUEUED, 1);
             let urgent = match state::world() {
-                state::World::Ring(s) => !rim_spec(&s, -64, 384).is_inner_chunk(event.chunk[1]),
+                state::World::Ring(r) => !Walls::new(r).is_inner_chunk(event.chunk[1]),
                 _ => true,
             };
             state::queue_chunk(event.chunk, urgent);
@@ -316,7 +316,7 @@ impl Hooks for Mod {
             return;
         }
         atlas::server::tick(host);
-        let state::World::Ring(settings) = state::world() else {
+        let state::World::Ring(ring) = state::world() else {
             return;
         };
         let now = state::tick();
@@ -325,11 +325,7 @@ impl Hooks for Mod {
         if chunks.is_empty() && reclears.is_empty() {
             return;
         }
-        let shape = host
-            .level(OVERWORLD)
-            .and_then(|level| level.dimension_shape(&*host));
-        let (world_min_y, world_height) = shape.map_or((-64, 384), |s| (s.min_y, s.height));
-        let spec = rim_spec(&settings, world_min_y, world_height);
+        let spec = Walls::new(ring);
         for chunk in reclears {
             // Only while it is loaded: a chunk that left was saved as it was and is shaped already.
             let runs = spec.plan_chunk(chunk[0], chunk[1]);
@@ -516,7 +512,6 @@ fn spawn_on_surface(host: &mut dyn ServerHost) {
     }
 }
 
-/// A new world's ring settings, saved in its folder, when the config makes new worlds rings.
 /// `/ringworld structures`: the planned starts (one per always-structure) and those with nowhere to stand.
 fn structure_lines() -> Vec<String> {
     let Some(plan) = planner::current() else {
@@ -572,127 +567,90 @@ fn create_world_settings(host: &mut dyn ServerHost) -> state::World {
     let Some(options) = crate::preset::new_world(None) else {
         return state::World::NotARing;
     };
-    let made = (|| -> Result<RingWorldSettings, RingError> {
+    let made = (|| -> Result<Ring, RingError> {
         let chosen = crate::preset::options_for(&config, options.as_deref());
-        ring::report::validate_new_world_layout(
-            chosen.width,
-            chosen.circumference,
-            chosen.wall_height,
-            config.wall_style.thickness_blocks(),
-        )?;
-        let seed = host
-            .level(OVERWORLD)
-            .and_then(|level| level.seed(&*host))
-            .ok_or_else(|| RingError::new("the Overworld has no seed yet"))?;
-        let settings = RingWorldSettings::for_new_world(
-            chosen.width,
-            chosen.circumference,
-            seed,
-            chosen.wall_height,
-            config.wall_style,
-            config.generation,
-        )?;
-        let save = |name: &str, text: &str| -> Result<(), RingError> {
-            let path = ConfigPath::new(name).map_err(|e| RingError::new(format!("{e:?}")))?;
-            host.world_data_files()
-                .write(&path, text.as_bytes())
-                .map_err(|e| RingError::new(format!("could not save {name}: {e:?}")))
-        };
-        save(persist::FILE, &persist::encode(&settings))?;
-        // The options it was made with (spawn biome, river…), fixed from now on.
-        save(crate::preset::OPTIONS_FILE, &chosen.encode())?;
-        Ok(settings)
+        let seed = world_seed(host)?;
+        let ring = Ring::new(chosen.circumference, chosen.width, chosen.wall_height, seed)?;
+        // The options it was made with (sizes, spawn biome, river…), fixed from now on.
+        let path = ConfigPath::new(crate::preset::OPTIONS_FILE).map_err(|e| RingError::new(format!("{e:?}")))?;
+        host.world_data_files()
+            .write(&path, chosen.encode().as_bytes())
+            .map_err(|e| RingError::new(format!("could not save the ring's options: {e:?}")))?;
+        Ok(ring)
     })();
     match made {
-        Ok(settings) => state::World::Ring(settings),
+        Ok(ring) => state::World::Ring(ring),
         Err(error) => state::World::Failed(error.to_string()),
     }
 }
 
-/// An existing world's saved ring settings; no file means the world is not a ring.
+fn world_seed(host: &dyn ServerHost) -> Result<i64, RingError> {
+    host.level(OVERWORLD)
+        .and_then(|level| level.seed(host))
+        .ok_or_else(|| RingError::new("the Overworld has no seed yet"))
+}
+
+/// An existing world's ring, from its saved files; none means the world is not a ring.
 fn load_world_settings(host: &mut dyn ServerHost) -> state::World {
-    let Ok(path) = ConfigPath::new(persist::FILE) else {
-        return state::World::Failed("bad settings path".to_owned());
+    let read = |name: &str| -> Result<Option<String>, String> {
+        let path = ConfigPath::new(name).map_err(|e| format!("{e:?}"))?;
+        match host.world_data_files().read(&path) {
+            Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|_| format!("{name}: not UTF-8")),
+            Err(mod_api::ConfigFileError::NotFound) => Ok(None),
+            Err(error) => Err(format!("could not read {name}: {error:?}")),
+        }
     };
-    match host.world_data_files().read(&path) {
-        Ok(bytes) => match String::from_utf8(bytes)
-            .map_err(|_| RingError::new("not UTF-8"))
-            .and_then(|t| persist::decode(&t))
-        {
-            Ok(settings) => state::World::Ring(settings),
-            Err(error) => state::World::Failed(format!("saved ring settings: {error}")),
-        },
-        Err(mod_api::ConfigFileError::NotFound) => state::World::NotARing,
-        Err(error) => state::World::Failed(format!("could not read the ring settings: {error:?}")),
+    let files = read(crate::preset::OPTIONS_FILE).and_then(|o| Ok((o, read(crate::preset::LEGACY_FILE)?)));
+    let (options, legacy) = match files {
+        Ok(files) => files,
+        Err(error) => return state::World::Failed(error),
+    };
+    if options.is_none() && legacy.is_none() {
+        return state::World::NotARing;
+    }
+    let seed = match world_seed(host) {
+        Ok(seed) => seed,
+        Err(error) => return state::World::Failed(error.to_string()),
+    };
+    match crate::preset::saved_ring(options.as_deref(), legacy.as_deref(), seed) {
+        Some(Ok(ring)) => state::World::Ring(ring),
+        Some(Err(error)) => state::World::Failed(format!("saved ring: {error}")),
+        None => state::World::NotARing,
     }
 }
 
 /// What `/ringworld info` says.
 fn info_lines() -> Vec<String> {
     match state::world() {
-        state::World::Unknown => vec!["RingWorld: no world is open".to_owned()],
+        state::World::Unknown => vec!["Ringworld: no world is open".to_owned()],
         state::World::Undecided => {
-            vec!["RingWorld: this world's ring status is not decided yet".to_owned()]
+            vec!["Ringworld: this world's ring status is not decided yet".to_owned()]
         }
         state::World::NotARing => vec![
-            "RingWorld: this world is not a ring.".to_owned(),
+            "Ringworld: this world is not a ring.".to_owned(),
             "New worlds become rings when made with the Ringworld world type."
                 .to_owned(),
         ],
         state::World::Failed(error) => vec![format!(
-            "RingWorld: this world's ring could not be set up: {error}"
+            "Ringworld: this world's ring could not be set up: {error}"
         )],
-        state::World::Ring(s) => {
-            let g = s.geometry();
-            let report = ring::report::DimensionReport::for_vanilla_overworld(
-                g,
-                s.wall_height_blocks(),
-                s.wall_style().thickness_blocks(),
-            );
-            let mut lines = vec![
-                format!(
-                    "RingWorld: {} × {} blocks ({} × {} chunks), radius {:.2}, diameter {:.2}",
-                    s.circumference_blocks(),
-                    s.width_blocks(),
-                    g.circumference_chunks(),
-                    g.width_chunks(),
-                    g.radius(),
-                    g.diameter()
-                ),
-                format!(
-                    "Band Z {}..{}, rim {} ({}), wall height {}, terrain mapping {}",
-                    g.min_width_z(),
-                    g.max_width_z(),
-                    s.wall_style().concise_label(),
-                    s.wall_style().thickness_blocks(),
-                    s.wall_height_blocks(),
-                    ring::noise_mapping::diagnostic_name(s.terrain_noise_mapping()).unwrap_or("?")
-                ),
-            ];
-            if let Ok(report) = report {
-                lines.push(format!(
-                    "A walking lap takes {:.1} min; the far side spans {:.2}°",
-                    report.normal_walking_lap_seconds() / 60.0,
-                    report.opposite_angular_width_degrees
-                ));
-            }
-            lines
-        }
-    }
-}
-
-fn rim_spec(
-    settings: &RingWorldSettings,
-    world_min_y: i32,
-    world_height: i32,
-) -> ring::rim::RimSpec {
-    ring::rim::RimSpec {
-        geometry: settings.geometry(),
-        style: settings.wall_style(),
-        seed: settings.generator_seed(),
-        wall_height: settings.wall_height_blocks(),
-        world_min_y,
-        world_height,
+        state::World::Ring(r) => vec![
+            format!(
+                "Ringworld: {} × {} blocks ({} chunks round), radius {:.1}",
+                r.circumference,
+                r.width,
+                r.chunks_around(),
+                r.radius()
+            ),
+            format!(
+                "Band Z {}..{}, walls {} thick, wall top Y {}",
+                r.min_z(),
+                r.max_z(),
+                ring::layout::THICKNESS,
+                r.wall_top() - 1
+            ),
+            format!("A walking lap takes {:.1} min", r.lap_minutes()),
+        ],
     }
 }
 
@@ -705,7 +663,7 @@ fn flowing_water_edit(
         .block_key("minecraft:water")
         .ok_or("unknown block minecraft:water")?;
     let air = host
-        .block_key(ring::rim::AIR)
+        .block_key(ring::wall::AIR)
         .ok_or("unknown block minecraft:air")?;
     let mut edit = BlockEdit::default();
     edit.palette
@@ -737,7 +695,7 @@ fn flowing_water_edit(
 }
 
 /// A plan's runs as one bulk edit, each block resolved once.
-fn block_edit(host: &mut dyn ServerHost, runs: &[ring::rim::Run]) -> Result<BlockEdit, String> {
+fn block_edit(host: &mut dyn ServerHost, runs: &[ring::wall::Run]) -> Result<BlockEdit, String> {
     let mut edit = BlockEdit::default();
     let mut names: Vec<&'static str> = Vec::new();
     let key_of = |host: &dyn ServerHost, name: &str| {

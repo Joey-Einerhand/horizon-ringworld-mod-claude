@@ -17,7 +17,7 @@
 //! it outside the band and draw the walls as walls, without the trees and soil the generator puts
 //! on them.
 //!
-//! The chunk pass (`ring::rim`) still paints the rim material and clears the exterior.
+//! The chunk pass (`ring::wall`) still builds the walls and clears the exterior.
 
 use std::{
     collections::BTreeMap,
@@ -29,13 +29,10 @@ use mod_api::{DensityFunction, DensityFunctionType, serde_json};
 
 use crate::{
     ring::{
-        config::RingWorldConfig,
-        persist,
-        RingGeometry, noise_mapping,
-        rim::{AIR, OVERHANG, RimSpec},
-        settings::RingWorldSettings,
-        wall_pattern::{rim_block, wall_top_exclusive},
-        wall_style::RingWallStyle,
+        Ring,
+        layout::THICKNESS,
+        noise_map::NoiseMap,
+        wall::{AIR, OVERHANG, Walls},
     },
     state,
 };
@@ -83,7 +80,7 @@ const MIN_Y: i32 = -64;
 const HEIGHT: i32 = 384;
 const SEA_LEVEL: i32 = 63;
 /// Layers of the interior floor the generator keeps solid (the chunk pass paints them).
-pub const FLOOR_LAYERS: i32 = 5;
+pub const FLOOR_LAYERS: i32 = crate::ring::wall::FLOOR_LAYERS;
 /// Density of "certainly solid" / "certainly air". Any magnitude works outside vanilla's graph.
 const SOLID: f32 = 64.0;
 /// Terrain above this Y is pressed down near the walls (sea level + 32).
@@ -118,13 +115,12 @@ enum Region {
 }
 
 impl Shape {
-    pub fn of(settings: &RingWorldSettings) -> Self {
-        let g = settings.geometry();
+    pub fn of(ring: &Ring) -> Self {
         Self {
-            min_z: g.min_width_z(),
-            max_z: g.max_width_z(),
-            thickness: settings.wall_style().thickness_blocks(),
-            wall_top: wall_top_exclusive(MIN_Y, HEIGHT, settings.wall_height_blocks()),
+            min_z: ring.min_z(),
+            max_z: ring.max_z(),
+            thickness: THICKNESS,
+            wall_top: ring.wall_top(),
             floor_top: MIN_Y + FLOOR_LAYERS,
             sea_level: SEA_LEVEL,
             fade_base: FADE_BASE,
@@ -338,13 +334,7 @@ impl DensityFunction for Bound {
 /// The ring the world last opened is, for the far-terrain mixins (which have no world at hand).
 struct FarRing {
     shape: Shape,
-    style: RingWallStyle,
-    geometry: RingGeometry,
-    /// `noise_mapping`'s version for this world's terrain noise.
-    mapping: i32,
-    circumference: i32,
-    seed: i64,
-    spec: RimSpec,
+    walls: Walls,
 }
 
 static FAR_RING: RwLock<Option<FarRing>> = RwLock::new(None);
@@ -405,41 +395,26 @@ pub fn far_column(x: i32, z: i32) -> Far {
         }
         Region::Exterior => Far::Void,
         Region::Rim => {
-            let depth = (z - s.min_z).min(s.max_z - z);
-            let top = s.wall_top;
-            Far::Wall {
-                top,
-                block: rim_block(
-                    &ring.style,
-                    x,
-                    top - 1,
-                    depth,
-                    ring.circumference,
-                    ring.seed,
-                ),
-            }
+            let depth = ring.walls.ring.depth(z);
+            let top = ring.walls.standing_top(x, depth);
+            Far::Wall { top, block: ring.walls.material(x, top - 1, depth) }
         }
     }
 }
 
-/// The blocks a far wall column can be: the open ring's palette, first the one to fall back on.
+/// The blocks a far wall column can be: the walls' palette while a ring is open.
 pub fn far_wall_blocks() -> Vec<&'static str> {
-    FAR_RING
-        .read()
-        .unwrap()
-        .as_ref()
-        .map(|ring| crate::ring::wall_pattern::palette_blocks(ring.style.palette()))
-        .unwrap_or_default()
+    if FAR_RING.read().unwrap().is_some() { Walls::palette() } else { Vec::new() }
 }
 
-/// Rim column (`x`, `z`) of the open ring as `(min y, max y exclusive, block)`, bottom up, its
-/// pattern and collapsed top as the chunk pass builds them; empty off the rims.
+/// Wall column (`x`, `z`) of the open ring as `(min y, max y exclusive, block)`, bottom up, as the
+/// chunk pass builds it; empty off the walls.
 pub fn far_wall_runs(x: i32, z: i32) -> Vec<(i32, i32, &'static str)> {
     let ring = FAR_RING.read().unwrap();
     let Some(ring) = ring.as_ref() else {
         return Vec::new();
     };
-    ring.spec
+    ring.walls
         .wall_column(x, z)
         .unwrap_or_default()
         .into_iter()
@@ -449,60 +424,15 @@ pub fn far_wall_runs(x: i32, z: i32) -> Vec<(i32, i32, &'static str)> {
 }
 
 /// The ring far terrain draws: set when a world's worldgen data is put together (seed 0 for a new
-/// world) and again once its settings are known, so far walls get the world's own pattern.
-pub fn set_far_ring(settings: Option<&RingWorldSettings>) {
-    *FAR_RING.write().unwrap() = settings.map(|s| FarRing {
-        shape: Shape::of(s),
-        style: s.wall_style(),
-        geometry: s.geometry(),
-        mapping: s.terrain_noise_mapping(),
-        circumference: s.circumference_blocks(),
-        seed: s.generator_seed(),
-        spec: RimSpec {
-            geometry: s.geometry(),
-            style: s.wall_style(),
-            seed: s.generator_seed(),
-            wall_height: s.wall_height_blocks(),
-            world_min_y: MIN_Y,
-            world_height: HEIGHT,
-        },
-    });
+/// world) and again once the world is open, so far walls get the world's own pattern.
+pub fn set_far_ring(ring: Option<&Ring>) {
+    *FAR_RING.write().unwrap() = ring.map(|r| FarRing { shape: Shape::of(r), walls: Walls::new(*r) });
 }
 
-/// Where a ring's terrain noise reads each column (the `ring-coordinate-map` mixin's map): on a
-/// circle of the noise plane for the annular mappings, so terrain, climate and biomes repeat
-/// exactly every circumference along X and meet at the seam.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RingNoise {
-    geometry: RingGeometry,
-    mapping: i32,
-}
-
-impl RingNoise {
-    pub fn new(geometry: RingGeometry, mapping: i32) -> Self {
-        Self { geometry, mapping }
-    }
-    /// The noise-plane column block column (`x`, `z`) reads.
-    pub fn map(&self, x: i32, z: i32) -> [i32; 2] {
-        if self.mapping >= noise_mapping::ANNULAR {
-            noise_mapping::annular_block_column(&self.geometry, x, z)
-        } else {
-            [self.geometry.wrap_block_x(x), z]
-        }
-    }
-    /// The chunk whose seed a carver started in chunk (`x`, `z`) draws from.
-    pub fn seed_chunk(&self, x: i32, z: i32) -> [i32; 2] {
-        let x = noise_mapping::carver_seed_chunk_x(&self.geometry, self.mapping, x).unwrap_or(x);
-        [x, z]
-    }
-}
-
-/// The noise map of the ring the world being opened is; `None`: not a ring. Read when the
-/// Overworld's generator is built, after `ring_final_density` set the ring.
-/// The rims and void of the ring the world last opened (the `ring-chunk-shaper` mixin's plan),
+/// The walls and void of the ring the world last opened (the `ring-chunk-shaper` mixin's plan),
 /// when it is a ring.
-pub fn ring_rims() -> Option<RimSpec> {
-    FAR_RING.read().unwrap().as_ref().map(|ring| ring.spec)
+pub fn ring_rims() -> Option<Walls> {
+    FAR_RING.read().unwrap().as_ref().map(|ring| ring.walls)
 }
 
 /// The Z the ring's interior spans (inclusive, rims outside it) for the world last opened; `None`:
@@ -521,25 +451,26 @@ pub fn clear_of_rims(interior: [i32; 2], z0: i32, z1: i32) -> bool {
 
 thread_local! {
     /// The seed preview's ring, for generators built on its thread (`with_preview_noise`).
-    static PREVIEW_NOISE: std::cell::Cell<Option<RingNoise>> = const { std::cell::Cell::new(None) };
+    static PREVIEW_NOISE: std::cell::Cell<Option<NoiseMap>> = const { std::cell::Cell::new(None) };
 }
 
 /// Runs `f` with `ring_noise` answering `noise` on this thread: the seed preview builds its
 /// generator for a ring that isn't the open world's.
-pub fn with_preview_noise<R>(noise: RingNoise, f: impl FnOnce() -> R) -> R {
+pub fn with_preview_noise<R>(noise: NoiseMap, f: impl FnOnce() -> R) -> R {
     PREVIEW_NOISE.with(|p| p.set(Some(noise)));
     let out = f();
     PREVIEW_NOISE.with(|p| p.set(None));
     out
 }
 
-pub fn ring_noise() -> Option<RingNoise> {
+/// The noise map of the ring the world being opened is; `None`: not a ring. Read when the
+/// Overworld's generator is built, after `ring_final_density` set the ring.
+pub fn ring_noise() -> Option<NoiseMap> {
     if let Some(noise) = PREVIEW_NOISE.with(std::cell::Cell::get) {
         return Some(noise);
     }
     let ring = FAR_RING.read().unwrap();
-    ring.as_ref()
-        .map(|ring| RingNoise::new(ring.geometry, ring.mapping))
+    ring.as_ref().map(|ring| NoiseMap::new(&ring.walls.ring))
 }
 
 /// How the ring bends seen from a camera at height `camera_y`: blocks along X per radian (the
@@ -547,13 +478,12 @@ pub fn ring_noise() -> Option<RingNoise> {
 /// below the ring's axis. `None`: not a ring, or the camera at or above the axis.
 pub fn ring_warp(camera_y: f64) -> Option<(f32, f32)> {
     let ring = FAR_RING.read().unwrap();
-    let geometry = ring.as_ref()?.geometry;
-    warp_of(&geometry, camera_y)
+    warp_of(&ring.as_ref()?.walls.ring, camera_y)
 }
 
-fn warp_of(geometry: &RingGeometry, camera_y: f64) -> Option<(f32, f32)> {
-    let eye = geometry.physical_radius_at(camera_y);
-    (eye > 1.0).then_some((geometry.radius() as f32, eye as f32))
+fn warp_of(ring: &Ring, camera_y: f64) -> Option<(f32, f32)> {
+    let eye = ring.axis_distance(camera_y);
+    (eye > 1.0).then_some((ring.radius() as f32, eye as f32))
 }
 
 /// The ring's circumference in blocks, where X wraps; `None`: not a ring.
@@ -562,7 +492,7 @@ fn warp_of(geometry: &RingGeometry, camera_y: f64) -> Option<(f32, f32)> {
 pub fn far_ring_measures() -> Option<(i32, i32, i32, i32, i32)> {
     FAR_RING.read().unwrap().as_ref().map(|ring| {
         (
-            ring.circumference,
+            ring.walls.ring.circumference,
             ring.shape.min_z,
             ring.shape.max_z,
             ring.shape.thickness,
@@ -572,7 +502,7 @@ pub fn far_ring_measures() -> Option<(i32, i32, i32, i32, i32)> {
 }
 
 pub fn ring_circumference() -> Option<i32> {
-    FAR_RING.read().unwrap().as_ref().map(|ring| ring.circumference)
+    FAR_RING.read().unwrap().as_ref().map(|ring| ring.walls.ring.circumference)
 }
 
 /// Whether every column with `z0 <= z <= z1` is outside the band (void): far terrain skips sampling
@@ -583,58 +513,37 @@ pub fn far_outside(z0: i32, z1: i32) -> bool {
         .is_some_and(|ring| z1 < ring.shape.min_z || z0 > ring.shape.max_z)
 }
 
-/// The ring settings the world in `world_root` has or, for a new world, will get from the
-/// config. `None`: not a ring.
-fn world_ring(world_root: &Path) -> Result<Option<RingWorldSettings>, String> {
-    let saved = world_root
-        .join("horizon-mod-data")
-        .join(crate::MOD_ID)
-        .join(persist::FILE);
-    match std::fs::read_to_string(&saved) {
-        Ok(text) => return persist::decode(&text).map(Some).map_err(|e| e.to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("{}: {e}", saved.display())),
+/// The ring the world in `world_root` is or, for a new world, will be (with seed 0: the world seed
+/// only patterns the walls, which the generator does not read). `None`: not a ring.
+fn world_ring(world_root: &Path) -> Result<Option<Ring>, String> {
+    let dir = world_root.join("horizon-mod-data").join(crate::MOD_ID);
+    let read = |name: &str| -> Result<Option<String>, String> {
+        let path = dir.join(name);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    };
+    let (options, legacy) = (read(crate::preset::OPTIONS_FILE)?, read(crate::preset::LEGACY_FILE)?);
+    if let Some(saved) = crate::preset::saved_ring(options.as_deref(), legacy.as_deref(), 0) {
+        return saved.map(Some).map_err(|e| e.to_string());
     }
     if has_overworld_chunks(world_root) {
         // An existing world without ring settings: vanilla.
         return Ok(None);
     }
-    let config: RingWorldConfig = state::config().map_err(|e| e.to_string())?;
     let Some(options) = crate::preset::new_world(Some(world_root)) else {
         return Ok(None);
     };
-    let chosen = crate::preset::options_for(&config, options.as_deref());
-    new_ring(&config, &chosen).map(Some)
+    let config = state::config().map_err(|e| e.to_string())?;
+    settings_for(&crate::preset::options_for(&config, options.as_deref())).map(Some)
 }
 
 /// The ring a new world made with `opts` gets (what `world_ring` makes when the world is created):
 /// for the seed preview.
-pub fn settings_for(opts: &crate::create::options::RingOptions) -> Result<RingWorldSettings, String> {
-    let config: RingWorldConfig = state::config().map_err(|e| e.to_string())?;
-    new_ring(&config, opts)
-}
-
-fn new_ring(
-    config: &RingWorldConfig,
-    chosen: &crate::create::options::RingOptions,
-) -> Result<RingWorldSettings, String> {
-    crate::ring::report::validate_new_world_layout(
-        chosen.width,
-        chosen.circumference,
-        chosen.wall_height,
-        config.wall_style.thickness_blocks(),
-    )
-    .map_err(|e| e.to_string())?;
-    // The seed only patterns the rim's material, which the generator does not read.
-    RingWorldSettings::for_new_world(
-        chosen.width,
-        chosen.circumference,
-        0,
-        chosen.wall_height,
-        config.wall_style,
-        config.generation,
-    )
-    .map_err(|e| e.to_string())
+pub fn settings_for(opts: &crate::create::options::RingOptions) -> Result<Ring, String> {
+    Ring::new(opts.circumference, opts.width, opts.wall_height, 0).map_err(|e| e.to_string())
 }
 
 /// Everything a generator needs to make the ring a new world with `opts` and `seed` would be:
@@ -643,7 +552,7 @@ pub fn preview_entries(
     resources: &Path,
     opts: &crate::create::options::RingOptions,
     seed: i64,
-) -> Result<(RingWorldSettings, RingNoise, Vec<(String, String, String)>), String> {
+) -> Result<(Ring, NoiseMap, Vec<(String, String, String)>), String> {
     let settings = settings_for(opts)?;
     let vanilla = vanilla_density(resources, FINAL_DENSITY, None)?;
     let mut out = vec![(
@@ -652,7 +561,7 @@ pub fn preview_entries(
         Shape::of(&settings).wrap(vanilla, false).to_string(),
     )];
     out.extend(belt_entries(&settings, opts, resources, seed, &[], &[], false)?.out);
-    let noise = RingNoise::new(settings.geometry(), settings.terrain_noise_mapping());
+    let noise = NoiseMap::new(&settings);
     Ok((settings, noise, out))
 }
 
@@ -851,7 +760,7 @@ pub struct BeltEntries {
 /// its structure sets: no state of the open world is read or changed, so the seed preview builds
 /// them for a world not made yet.
 pub fn belt_entries(
-    settings: &RingWorldSettings,
+    settings: &Ring,
     opts: &crate::create::options::RingOptions,
     resources: &Path,
     seed: i64,
@@ -865,9 +774,8 @@ pub fn belt_entries(
         let table = crate::belt::parse_table(&text)?;
         let kept = crate::belt::filtered(&table, &opts);
         let used = kept.as_deref().unwrap_or(&table);
-        let mut belt = crate::belt::Belt::plan(used, &opts, settings.circumference_blocks(), seed);
-        let g = settings.geometry();
-        belt.band = Some([g.min_width_z(), g.max_width_z()]);
+        let mut belt = crate::belt::Belt::plan(used, &opts, settings.circumference, seed);
+        belt.band = Some([settings.min_z(), settings.max_z()]);
         let mut out = Vec::new();
         for (k, id) in crate::belt::DENSITIES.iter().enumerate() {
             let vanilla = vanilla_density(resources, id, packs.get(k).and_then(|p| p.as_deref()))?;
@@ -944,21 +852,9 @@ pub fn belt_entries(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ring::{
-        RingGeometry, settings::RingWorldGenerationSettings, wall_pattern::rim_depth_at_z,
-        wall_style::RingWallStyle,
-    };
 
-    fn settings() -> RingWorldSettings {
-        RingWorldSettings::for_new_world(
-            256,
-            16_384,
-            0,
-            213,
-            RingWallStyle::DEFAULT,
-            RingWorldGenerationSettings::DEFAULT,
-        )
-        .unwrap()
+    fn settings() -> Ring {
+        Ring::new(16_384, 256, 213, 0).unwrap()
     }
 
     #[test]
@@ -980,11 +876,10 @@ mod tests {
         fn regions_match_the_rim_pass() {
         let s = settings();
         let shape = Shape::of(&s);
-        let g = RingGeometry::new(256, 16_384).unwrap();
         for z in -200..200 {
-            let expected = if z < g.min_width_z() || z > g.max_width_z() {
+            let expected = if !s.in_band(z) {
                 Region::Exterior
-            } else if rim_depth_at_z(&g, &s.wall_style(), z).is_some() {
+            } else if s.in_wall(z) {
                 Region::Rim
             } else {
                 Region::Interior
@@ -1085,18 +980,9 @@ mod fade_tests {
     }
 
     use super::*;
-    use crate::ring::settings::RingWorldGenerationSettings;
 
-    fn settings() -> RingWorldSettings {
-        RingWorldSettings::for_new_world(
-            256,
-            16_384,
-            0,
-            213,
-            RingWallStyle::DEFAULT,
-            RingWorldGenerationSettings::DEFAULT,
-        )
-        .unwrap()
+    fn settings() -> Ring {
+        Ring::new(16_384, 256, 213, 0).unwrap()
     }
 
     #[test]
@@ -1129,7 +1015,7 @@ mod fade_tests {
         let runs = far_wall_runs(0, -128);
         assert!(!runs.is_empty() && runs[0].0 == -64 && runs.iter().all(|r| r.1 <= 149));
         assert!(far_wall_runs(0, 0).is_empty());
-        assert!(matches!(far_column(0, -128), Far::Wall { top: 149, .. }));
+        assert!(matches!(far_column(0, -128), Far::Wall { top, .. } if (141..=149).contains(&top)));
         set_far_ring(None);
     }
 }
@@ -1138,13 +1024,13 @@ mod fade_tests {
 mod loop_tests {
     use super::*;
 
-    fn medium() -> RingGeometry {
-        RingGeometry::new(256, 16_384).unwrap()
+    fn medium() -> Ring {
+        Ring::new(16_384, 256, 213, 0).unwrap()
     }
 
     #[test]
     fn noise_repeats_exactly_once_a_lap() {
-        let noise = RingNoise::new(medium(), noise_mapping::CURRENT);
+        let noise = NoiseMap::new(&medium());
         for x in [-1, 0, 5_000, 16_383] {
             for z in [-128, 0, 127] {
                 assert_eq!(noise.map(x, z), noise.map(x + 16_384, z));
@@ -1167,6 +1053,6 @@ mod loop_tests {
         // Higher up, nearer the axis.
         let (_, high) = warp_of(&g, 164.0).unwrap();
         assert!((eye - high - 100.0).abs() < 1e-3);
-        assert!(warp_of(&g, g.physical_center_y()).is_none());
+        assert!(warp_of(&g, 64.0 + g.radius()).is_none());
     }
 }

@@ -2,8 +2,8 @@
 //! Customize), kept in the Overworld's dimension stem as properties text until the world is made,
 //! then saved with the world and fixed.
 
-use crate::ring::config::{RingWorldConfig, parse_properties};
-use crate::ring::{report, settings};
+use crate::ring::layout;
+use crate::ring::properties::{escape_key, parse as parse_properties};
 use std::collections::BTreeMap;
 
 /// A biome's or structure's box: placed at least once, left to chance, or never.
@@ -66,21 +66,12 @@ pub fn default_structure(id: &str) -> Tri {
 /// The preset editor's screen id.
 pub const SCREEN: &str = "ringworld:options";
 
-pub const DEFAULT_CIRCUMFERENCE: i32 = settings::DEFAULT_CIRCUMFERENCE;
-pub const DEFAULT_WIDTH: i32 = settings::DEFAULT_WIDTH;
-pub const DEFAULT_WALL_HEIGHT: i32 = settings::DEFAULT_WALL_HEIGHT;
-
-/// Custom sizes: the circumference in steps of 256, the width in steps of 16.
-pub const CIRCUMFERENCE_RANGE: (i32, i32, i32) = (2048, 65536, 256);
-pub const WIDTH_RANGE: (i32, i32, i32) = (128, 1024, 16);
-/// Blocks from the world's bottom (Y −64): a top at Y 64 … 312 (376 keeps the clouds 8 above the wall,
-/// under Y 320).
-pub const WALL_HEIGHT_RANGE: (i32, i32, i32) = (128, 376, 1);
+pub use layout::{
+    CIRCUMFERENCE_RANGE, DEFAULT_CIRCUMFERENCE, DEFAULT_WALL_HEIGHT, DEFAULT_WIDTH, WALK_SPEED,
+    WALL_HEIGHT_RANGE, WIDTH_RANGE, max_width_for,
+};
 /// The world's bottom: the wall's top is at this plus its height, minus one.
-pub const WORLD_BOTTOM: i32 = -64;
-
-/// A walking player's speed, blocks a second.
-pub const WALK_SPEED: f64 = 4.317;
+pub const WORLD_BOTTOM: i32 = layout::WORLD_MIN_Y;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Size {
@@ -233,14 +224,9 @@ impl RingOptions {
 
     /// Why the generator would refuse these sizes, if it would.
     pub fn problem(&self) -> Option<String> {
-        report::validate_new_world_layout(
-            self.width,
-            self.circumference,
-            self.wall_height,
-            wall_thickness(),
-        )
-        .err()
-        .map(|e| e.to_string())
+        layout::check(self.circumference, self.width, self.wall_height)
+            .err()
+            .map(|e| e.to_string())
     }
 
     pub fn encode(&self) -> String {
@@ -256,10 +242,10 @@ impl RingOptions {
         );
         put("ringRiver", self.ring_river.to_string());
         for (id, t) in &self.biomes {
-            put(&format!("biome.{}", id.replace(':', r"\:")), t.key().to_owned());
+            put(&escape_key(&format!("biome.{id}")), t.key().to_owned());
         }
         for (id, t) in &self.structures {
-            put(&format!("structure.{}", id.replace(':', r"\:")), t.key().to_owned());
+            put(&escape_key(&format!("structure.{id}")), t.key().to_owned());
         }
         out
     }
@@ -302,22 +288,9 @@ impl RingOptions {
     }
 }
 
-/// The rim walls' thickness (fixed: the wall stays as it is).
+/// The walls' thickness.
 pub fn wall_thickness() -> i32 {
-    RingWorldConfig::default().wall_style.thickness_blocks()
-}
-
-/// The widest band the circumference allows (the terrain noise needs room inside the ring).
-pub fn max_width_for(circumference: i32) -> i32 {
-    let (lo, hi, step) = WIDTH_RANGE;
-    let mut w = hi;
-    while w > lo
-        && report::validate_new_world_layout(w, circumference, DEFAULT_WALL_HEIGHT, wall_thickness())
-            .is_err()
-    {
-        w -= step;
-    }
-    w
+    layout::THICKNESS
 }
 
 pub fn snap(v: i32, (lo, hi, step): (i32, i32, i32)) -> i32 {

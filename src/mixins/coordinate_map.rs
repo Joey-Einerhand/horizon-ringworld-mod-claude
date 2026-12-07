@@ -4,7 +4,7 @@ fn ring_coordinate_map(dimension: &str, seed: i64) -> Option<std::sync::Arc<dyn 
         return None;
     }
     #[derive(Debug)]
-    struct RingMap(mod_ringworld::generator::RingNoise);
+    struct RingMap(mod_ringworld::ring::noise_map::NoiseMap);
     impl horizon_core::density::CoordinateMap for RingMap {
         fn map(&self, x: i32, z: i32) -> [i32; 2] {
             self.0.map(x, z)

@@ -1,10 +1,9 @@
 # Horizon-Ringworld — what we have, what we decided, what's next
 
 A native Horizon (Minecraft Java 26.3 in Rust) mod that turns the Overworld into a ringworld: a band that
-wraps around, closes overhead and is walled on both rims, with an atlas of the whole ring. The plan to port
-[Delaser/RingWorld](https://github.com/Delaser/RingWorld) feature for feature was dropped on 2026-12-03: we
-keep what we built (some of it derived from RingWorld, credited in `NOTICE`) and go our own way from here.
-Localised weather and disasters were dropped the same day.
+wraps around, closes overhead and is walled on both rims, with an atlas of the whole ring. All of its code
+is our own (since 2026-12-07: the ring model, terrain-noise map and walls were rewritten from scratch).
+Localised weather and disasters were dropped on 2026-12-03.
 
 Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a change in Horizon itself.
 
@@ -14,8 +13,8 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
 
 - **Mod type: native** (`[native]` in `horizon-mod.toml`, pinned to an exact Horizon build): the ring needs
   mixins into worldgen, chunk storage and rendering. Hooks, Parts and attachments wherever they fit.
-- **Mod id** `ringworld`. **Licence AGPL-3.0** for our code; files derived from RingWorld stay **MPL-2.0** with
-  their header (see `NOTICE`). Never copy Horizon source (LGPL-3.0) into the mod.
+- **Mod id** `ringworld`. **Licence AGPL-3.0**. Never copy other mods' code or Horizon source (LGPL-3.0) into
+  the mod.
 - **The ring is the Overworld of a ring world**; Nether and End stay vanilla. Non-ring worlds are untouched
   (every mixin early-outs when the level isn't a ring).
 - **Coordinates:** X wraps with period C (the circumference), Z runs across the band (−W/2 … W/2−1), Y is
@@ -43,13 +42,19 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
 ### 2.1 Project
 - [x] Native mod scaffold, build route and test route: `docs/DEVELOPMENT.md` (developer engine build,
       prebuilt SDK, `native-build`, `horizon-ctl` driving, two-player LAN recipe).
-- [x] Ring geometry (radius C/2π, wrapping, angles, band bounds) with unit tests (`src/ring/geometry.rs`).
-- [x] Settings: `config/ringworld.properties` for new worlds (`enabledForNewWorlds=true` makes a new world a
-      ring until the world type of §4 exists); each world's settings saved in
-      `<world>/horizon-mod-data/ringworld/settings.properties` and read back; `/ringworld info`.
+- [x] Ring model (`src/ring/layout.rs`: radius C/2π, wrapping, band bounds, size checks) with unit tests.
+- [x] Settings: a world's ring is its saved `<world>/horizon-mod-data/ringworld/options.properties` plus the
+      world seed; worlds from before that file read their sizes from the old `settings.properties`.
+      `config/ringworld.properties` holds the sizes for new worlds without an options screen (a dedicated
+      server) and `atlasRecordsSingleUse`; `/ringworld info`.
 
 ### 2.2 Terrain and walls
-- [x] Annular noise mapping: terrain repeats every C (engine coordinate-map hook, mod mixin).
+- [x] Annular noise mapping: terrain repeats every C (engine coordinate-map hook, mod mixin;
+      `src/ring/noise_map.rs`).
+- [x] Our own wall (2026-12-07, `src/ring/wall.rs`): hull plating of polished basalt pillars round bays of
+      about 32 blocks, tuff ribs, deepslate panels in staggered courses (plain or mottled, cracked speckle),
+      scattered sea lanterns, a polished cap and a ragged top. Replaced the ported wall; existing worlds get
+      the new pattern only in chunks generated from now on.
 - [x] World warp: the ring closes overhead once (engine, mod mixin).
 - [x] Chunks are shaped as the generator finishes them (engine chunk-shaper hook): void outside the band,
       walls on both rims, a solid floor; no flashes, no after-load pass.
@@ -118,7 +123,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       accepted.
 - [x] A **Customize** button beside World Type opens the Ringworld options (§4.2), drawn by the mod over the
       Create World screen (screen hooks on `world_create`, as the atlas draws its own screen). The choices are
-      written to the new world's `settings.properties` at creation and are fixed afterwards.
+      written to the new world's `options.properties` at creation and are fixed afterwards.
 
 ### 4.2 The options screen
 Pages or sections, each with a short line of help. A **Reset to defaults** button puts every option back.
@@ -140,7 +145,7 @@ Every slider has a **mark at its default**, and every option's default is writte
       toggle (stored; no river yet), Reset to defaults, hover text with each default. Choices go into the
       Overworld stem (`ringworld:options`), so Done keeps and Cancel drops them; the new world is made at the
       chosen size and keeps them in `horizon-mod-data/ringworld/options.properties`. A 24320 × 768 custom
-      ring with Cherry Grove spawn came out as chosen. RingWorld's terrain-atlas size cap (16.7 M one-block
+      ring with Cherry Grove spawn came out as chosen. The old terrain-atlas size cap (16.7 M one-block
       cells) is only a warning now: this mod's Atlas samples 8-block cells.
 - [x] **Size preview** beside the Ring options, updated live as sizes change: a 2D drawing to scale — the ring
       seen from the side (a circle with its diameter) and the band's cross-section (width, wall height, floor)

@@ -1,7 +1,7 @@
 //! What the running game has loaded: the bootstrap config, and the open world's ring settings.
 //! Hooks run on the game's threads one at a time per side, so a lock around each is enough.
 
-use crate::ring::{RingError, config::RingWorldConfig, settings::RingWorldSettings};
+use crate::ring::{Ring, RingError, config::Config};
 use std::{
     collections::{BTreeSet, VecDeque},
     sync::{
@@ -20,25 +20,25 @@ pub enum World {
     Undecided,
     /// A world with no ring settings: vanilla, left alone.
     NotARing,
-    /// A ring, with its saved settings.
-    Ring(RingWorldSettings),
+    /// A ring, as its saved files and the world seed make it.
+    Ring(Ring),
     /// It should be a ring but its settings could not be made or read; why.
     Failed(String),
 }
 
-static CONFIG: RwLock<Option<Result<RingWorldConfig, RingError>>> = RwLock::new(None);
+static CONFIG: RwLock<Option<Result<Config, RingError>>> = RwLock::new(None);
 static WORLD: RwLock<World> = RwLock::new(World::Unknown);
 
 /// The config file's settings: its defaults until the file is read.
-pub fn config() -> Result<RingWorldConfig, RingError> {
+pub fn config() -> Result<Config, RingError> {
     CONFIG
         .read()
         .unwrap()
         .clone()
-        .unwrap_or_else(|| Ok(RingWorldConfig::default()))
+        .unwrap_or_else(|| Ok(Config::default()))
 }
 
-pub fn set_config(config: Result<RingWorldConfig, RingError>) {
+pub fn set_config(config: Result<Config, RingError>) {
     *CONFIG.write().unwrap() = Some(config);
 }
 
@@ -51,8 +51,8 @@ pub fn world_known() -> bool {
 }
 
 pub fn set_world(world: World) {
-    if let World::Ring(settings) = &world {
-        crate::generator::set_far_ring(Some(settings));
+    if let World::Ring(ring) = &world {
+        crate::generator::set_far_ring(Some(ring));
     }
     *WORLD.write().unwrap() = world;
 }

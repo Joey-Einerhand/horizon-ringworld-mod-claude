@@ -59,7 +59,7 @@ fn server_level_type() -> Option<String> {
 /// The new world's options: the options screen's, or (a dedicated server, which has no screen) the
 /// sizes in `config/ringworld.properties`.
 pub fn options_for(
-    config: &crate::ring::config::RingWorldConfig,
+    config: &crate::ring::config::Config,
     options: Option<&str>,
 ) -> crate::create::options::RingOptions {
     use crate::create::options::{RingOptions, Size};
@@ -67,13 +67,59 @@ pub fn options_for(
         Some(text) => RingOptions::decode(text),
         None => RingOptions {
             size: Size::Custom,
-            circumference: config.circumference_blocks,
-            width: config.width_blocks,
-            wall_height: config.wall_height_blocks,
+            circumference: config.circumference,
+            width: config.width,
+            wall_height: config.wall_height,
             ..RingOptions::default()
         },
     }
 }
 
-/// Where a ring world keeps the options it was made with (beside `settings.properties`).
+/// Where a ring world keeps the options it was made with, its sizes among them.
 pub const OPTIONS_FILE: &str = "options.properties";
+/// Where worlds made before `OPTIONS_FILE` kept their sizes.
+pub const LEGACY_FILE: &str = "settings.properties";
+
+/// The ring a world's saved files describe, with `seed` its world seed: from its `OPTIONS_FILE`
+/// text, else its `LEGACY_FILE` text. `None`: neither, so not a ring.
+pub fn saved_ring(
+    options: Option<&str>,
+    legacy: Option<&str>,
+    seed: i64,
+) -> Option<Result<crate::ring::Ring, crate::ring::RingError>> {
+    use crate::ring::{Ring, RingError};
+    if let Some(text) = options {
+        let o = crate::create::options::RingOptions::decode(text);
+        return Some(Ring::new(o.circumference, o.width, o.wall_height, seed));
+    }
+    let map = crate::ring::properties::parse(legacy?);
+    let int = |key: &str| {
+        map.get(key)
+            .and_then(|v| v.parse::<i32>().ok())
+            .ok_or_else(|| RingError::new(format!("{LEGACY_FILE}: no {key}")))
+    };
+    Some((|| Ring::new(int("circumference")?, int("width")?, int("wallHeight")?, seed))())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_rings() {
+        let o = crate::create::options::RingOptions::default().encode();
+        let r = saved_ring(Some(&o), None, 5).unwrap().unwrap();
+        assert_eq!((r.circumference, r.width, r.wall_height, r.seed), (16384, 256, 213, 5));
+        let legacy = "format=2
+width=192
+circumference=8192
+seed=1
+wallHeight=160
+";
+        let r = saved_ring(None, Some(legacy), 5).unwrap().unwrap();
+        assert_eq!((r.circumference, r.width, r.wall_height), (8192, 192, 160));
+        assert!(saved_ring(None, Some("width=192
+"), 5).unwrap().is_err());
+        assert!(saved_ring(None, None, 5).is_none());
+    }
+}
