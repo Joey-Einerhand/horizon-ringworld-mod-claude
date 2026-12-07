@@ -4,8 +4,9 @@
 //! 14 blocks, with tuff ribs between them: plates about four wide to three tall, and no two panels
 //! line up. Each course is deepslate: bricks, tiles or polished, plain or mottled with a second kind,
 //! with stray blocks of basalt, tuff and cracked deepslate strewn through it and now and then a sea
-//! lantern on a face. The pillars and ribs run up to the very top; between them a cap band of
-//! mixed deepslate and basalt, whole but for a block or two chipped off its edges here and there.
+//! lantern on a face. The pillars and ribs, lightly worn, run up to the very top; between them a
+//! cap band of mixed deepslate and basalt, whole but for a block or two chipped off its edges here
+//! and there.
 //!
 //! The pass that turns freshly generated chunks into ring (`plan_chunk`) also lives here: it clears
 //! everything outside the band, builds the walls and lays the floor between them in the walls'
@@ -27,6 +28,12 @@ pub const OVERHANG: i32 = 8;
 
 const PILLAR: &str = "minecraft:polished_basalt";
 const RIB: &str = "minecraft:tuff_bricks";
+/// Pillar and rib blocks out of 100 that are one of their stand-ins instead.
+const TRIM_NOISE: u64 = 12;
+const PILLAR_STANDINS: [&str; 3] =
+    ["minecraft:smooth_basalt", "minecraft:polished_deepslate", "minecraft:deepslate_tiles"];
+const RIB_STANDINS: [&str; 3] =
+    ["minecraft:polished_tuff", "minecraft:tuff", "minecraft:cracked_deepslate_tiles"];
 /// The cap's blocks with their weight out of 100.
 const CAP: [(&str, u64); 5] = [
     ("minecraft:polished_deepslate", 40),
@@ -102,6 +109,8 @@ impl Walls {
     /// Every block the walls and floor are built from.
     pub fn palette() -> Vec<&'static str> {
         let mut all = vec![PILLAR, RIB, LAMP];
+        all.extend(PILLAR_STANDINS);
+        all.extend(RIB_STANDINS);
         all.extend(CAP.map(|c| c.0));
         all.extend(STRAYS.map(|c| c.0));
         for (block, _, cracked) in PANELS {
@@ -184,18 +193,24 @@ impl Walls {
         PANELS[0]
     }
 
+    /// `base`, or now and then one of its `standins`: a little wear on the pillars and ribs.
+    fn trim(&self, base: &'static str, standins: &[&'static str], x: i32, y: i32, depth: i32) -> &'static str {
+        let h = self.hash(0x7472_696d, self.ring.wrap_x(x), y, depth);
+        if h % 100 < TRIM_NOISE { standins[((h >> 32) % standins.len() as u64) as usize] } else { base }
+    }
+
     /// The material at (`x`, `y`) of a wall slice `depth` blocks in from the band's edge, as if
     /// nothing had fallen.
     pub fn material(&self, x: i32, y: i32, depth: i32) -> &'static str {
         // Pillars and the ribs between panels run all the way up, through the cap.
         let (bay, pos, width) = self.bay_of(x);
         if pos == 0 {
-            return PILLAR;
+            return self.trim(PILLAR, &PILLAR_STANDINS, x, y, depth);
         }
         // Two panels a bay, split off-centre.
         let split = width / 2 + (self.hash(0x7370_6c69, bay, 0, 0) % 7) as i32 - 3;
         if pos == split {
-            return RIB;
+            return self.trim(RIB, &RIB_STANDINS, x, y, depth);
         }
         if y >= self.ring.wall_top() - CAP_LAYERS {
             let mut roll = self.hash(0x6361_7073, self.ring.wrap_x(x), y, depth) % 100;
@@ -213,7 +228,7 @@ impl Walls {
         let height = COURSE_MIN + (h % COURSE_SPREAD) as i32;
         let shifted = up + ((h >> 16) % height as u64) as i32;
         if shifted % height == 0 {
-            return RIB;
+            return self.trim(RIB, &RIB_STANDINS, x, y, depth);
         }
         let course = shifted / height;
         let x = self.ring.wrap_x(x);
@@ -398,7 +413,8 @@ mod tests {
             assert!(edge <= CHIP_DEEPEST);
             if pos == 0 {
                 assert_eq!(edge, 0);
-                assert_eq!(w.material(x, 0, 5), PILLAR);
+                let m = w.material(x, 0, 5);
+                assert!(m == PILLAR || PILLAR_STANDINS.contains(&m), "{m}");
                 pillars += 1;
             } else if edge > 0 {
                 chipped += 1;
@@ -448,14 +464,19 @@ mod tests {
         let share = |b: &str| f64::from(*counts.get(b).unwrap_or(&0)) / f64::from(total);
         assert!(share("minecraft:deepslate_bricks") > 0.3);
         assert!(share("minecraft:deepslate_tiles") > 0.2);
-        assert!(share(PILLAR) > 0.02 && share(RIB) > 0.08);
+        assert!(share(PILLAR) > 0.015 && share(RIB) > 0.07);
         assert!(share(LAMP) > 0.0 && share(LAMP) < 0.005);
         assert!(counts.keys().all(|b| Walls::palette().contains(b)));
         let top: std::collections::BTreeSet<_> = (0..64).map(|x| w.material(x, 148, 3)).collect();
         assert!(top.len() >= 4, "{top:?}");
         // The pillars reach the top.
         let pillar = (0..64).find(|&x| w.bay_of(x).1 == 0).unwrap();
-        assert_eq!(w.material(pillar, 148, 0), PILLAR);
+        let worn = (-64..149).filter(|&y| w.material(pillar, y, 0) != PILLAR).count();
+        assert!((5..60).contains(&worn), "{worn}");
+        assert!((-64..149).all(|y| {
+            let m = w.material(pillar, y, 0);
+            m == PILLAR || PILLAR_STANDINS.contains(&m)
+        }));
     }
 
     #[test]
