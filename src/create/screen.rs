@@ -642,7 +642,7 @@ fn tooltip(o: &RingOptions, cat: &Catalog, hit: &Hit) -> Vec<String> {
         Hit::Reset => vec!["Put every option back to its default.".to_owned()],
         Hit::Preview => vec![
             "Draws the ring this seed and these options make, without making the world.".to_owned(),
-            "An empty seed box gets a random seed typed in, so the world matches.".to_owned(),
+            "With the seed box empty it shows a random seed; the world gets its own.".to_owned(),
         ],
     }
 }
@@ -760,11 +760,16 @@ fn draw_ring(draw: &mut dyn DrawContext, l: &Layout, e: &Editor, cat: &Catalog, 
 /// differs from what it shows.
 fn draw_preview(draw: &mut dyn DrawContext, l: &Layout, e: &mut Editor, mouse: [f32; 2]) {
     use super::seed_preview::{self, Status};
-    let seed = seed_preview::seed();
+    let (seed, stand_in) = seed_preview::seed();
     seed_preview::want(seed, &e.opts);
     let back = l.preview_back();
     let _ = draw.widget_button(back, &Text::literal("Back"), true, inside(back, mouse));
-    draw.text(&format!("Seed {seed}"), [back[0] + back[2] + 8.0, back[1] + 6.0], WHITE, true);
+    let caption = if stand_in {
+        format!("Seed box empty: a random seed {seed}, for show")
+    } else {
+        format!("Seed {seed}")
+    };
+    draw.text(&caption, [back[0] + back[2] + 8.0, back[1] + 6.0], WHITE, true);
     let a = l.preview_area();
     draw.fill(a, 0xFF101014);
     frame(draw, a, 0xFF404048);

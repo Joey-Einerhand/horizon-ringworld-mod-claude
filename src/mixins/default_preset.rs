@@ -36,10 +36,7 @@ fn ring_default_preset(game: &mut Game<'_>) {
     };
     match &mut title.mode {
         Mode::Create { seed, options, .. } => {
-            // The preview reads the seed box, and types in the seed it picked for an empty one.
-            if let Some(chosen) = mod_ringworld::create::seed_preview::take_seed_to_write() {
-                *seed = chosen;
-            }
+            // The seed preview reads the seed box.
             mod_ringworld::create::seed_preview::set_seed_text(seed);
             if DONE.swap(true, Ordering::Relaxed) {
                 return;

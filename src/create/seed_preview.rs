@@ -32,8 +32,8 @@ pub fn has_builder() -> bool {
     BUILDER.lock().unwrap().is_some()
 }
 
-/// The seed box's text, and a seed for the title to type into it.
-static SEED: Mutex<(String, Option<String>)> = Mutex::new((String::new(), None));
+/// The seed box's text, and the stand-in seed previewed while the box is empty.
+static SEED: Mutex<(String, Option<i64>)> = Mutex::new((String::new(), None));
 
 /// The title tells the text in Create New World's seed box, each frame the screen is open.
 pub fn set_seed_text(text: &str) {
@@ -43,23 +43,16 @@ pub fn set_seed_text(text: &str) {
     }
 }
 
-/// A seed the preview chose for an empty box, for the title to type in (taken once).
-pub fn take_seed_to_write() -> Option<String> {
-    SEED.lock().unwrap().1.take()
-}
-
-/// The world's seed as Create New World will make it: the box's number, or the hash of its text
-/// (`WorldOptions.parseSeed`). An empty box gets a random seed, typed into it so the world made
-/// is the one previewed.
-pub fn seed() -> i64 {
+/// The seed to preview, and whether it is a stand-in: the box's number, or the hash of its text
+/// (`WorldOptions.parseSeed`). An empty box leaves the world a random seed of its own, so the
+/// preview shows a random stand-in (the same one until Create New World closes) and the box is
+/// left alone.
+pub fn seed() -> (i64, bool) {
     let mut seed = SEED.lock().unwrap();
     if let Some(v) = parse_seed(&seed.0) {
-        return v;
+        return (v, false);
     }
-    let v = random_seed();
-    seed.0 = v.to_string();
-    seed.1 = Some(v.to_string());
-    v
+    (*seed.1.get_or_insert_with(random_seed), true)
 }
 
 pub fn parse_seed(text: &str) -> Option<i64> {
@@ -310,8 +303,9 @@ pub fn stop_unfinished() {
     }
 }
 
-/// Stops the job, if any (Create New World closed).
+/// Stops the job, if any, and forgets the stand-in seed (Create New World closed).
 pub fn stop() {
+    SEED.lock().unwrap().1 = None;
     if let Some(old) = JOB.lock().unwrap().take() {
         old.cancel.store(true, Ordering::Relaxed);
     }

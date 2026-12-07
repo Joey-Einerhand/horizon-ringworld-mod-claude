@@ -157,10 +157,10 @@ Every slider has a **mark at its default**, and every option's default is writte
       options; no structures, no data packs) with the ring's noise map set for that thread only
       (`with_preview_noise`), and worker threads sample `surface_sample` at 16-block cells (coarser past
       40 000 cells), coloured like the Atlas (`atlas::map::cell_of`) and drawn with the Atlas's faces. The
-      key is the seed plus every option but the structures. An empty seed box gets a random seed typed in,
-      so the world made is the one previewed (a choice of mine: say if it should only preview instead).
+      key is the seed plus every option but the structures. With the seed box empty it previews a random stand-in
+      seed and leaves the box alone (the world gets its own random seed; chosen 2026-12-07).
       Checked on seed 97: the generator in a few seconds, the ring in ~20 s; the preview matches the
-      created world's Atlas stretch for stretch; turning, zooming, Back and the empty-seed box work.
+      created world's Atlas stretch for stretch; turning, zooming, Back and the empty-seed stand-in work.
 
 Each biome and structure has a **three-way box** that cycles on click: **✓ always** (placed at least once,
 guaranteed), **🎲 by chance** (vanilla generation decides, nothing guaranteed), **✗ never** (left out). The
