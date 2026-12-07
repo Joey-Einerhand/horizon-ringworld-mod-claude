@@ -40,6 +40,15 @@ pub const WEIGHT: &str = "belt_weight";
 /// How much of vanilla's noise is mixed in at the border between two segments: there the land is
 /// mostly vanilla's own mix, so biomes run into each other with patches of others in between.
 pub const NOISE: f32 = 0.75;
+/// Less on continentalness: vanilla's is below the coast about half the time, so at 0.75 most borders
+/// between two land biomes sank under the sea. At this share land points (≈ 0.1 … 0.3) stay near the
+/// coast or above, and the sea comes where a segment's point puts it.
+const CONTINENT_NOISE: f32 = 0.35;
+
+/// The most vanilla noise `axis` gets at a border.
+fn border_noise(axis: usize) -> f32 {
+    if axis == 2 { CONTINENT_NOISE } else { NOISE }
+}
 /// The most vanilla noise a core keeps (on an axis where its biome's entry has room for it), so the
 /// core's terrain still rolls instead of lying flat.
 const SPREAD_MAX: f32 = 0.35;
@@ -469,7 +478,7 @@ impl Belt {
         // Vanilla's share: the core's spread, rising to NOISE at the border (the neighbour's spread
         // fades out the same way, so both sides meet).
         let spread = seg.spread[axis] + (other.spread[axis] - seg.spread[axis]) * 0.5 * smooth(s);
-        let w = spread + (NOISE - spread) * smooth(s);
+        let w = spread + (border_noise(axis) - spread).max(0.0) * smooth(s);
         // The climate is (1 - w)·target + w·vanilla.
         ((1.0 - w) * target, w)
     }

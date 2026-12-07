@@ -235,8 +235,10 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
         ground into a plateau, and the ramp to a neighbour at erosion +0.5 became a cliff. The terrain's
         erosion copy now aims each core at erosion 0 as near as one of its biome's entries allows
         (`TERRAIN_EROSION`; peaks keep −0.375, windswept +0.45); the biome still reads the pinned point.
-        Same-seed comparison: cliffs and ravines gone; the water at borders is vanilla's own
-        continentalness mixing in and was there before.
+        Same-seed comparison: cliffs and ravines gone.
+      - *Too much water at borders:* vanilla's continentalness came in at 0.75 there and is below the
+        coast about half the time, so borders between two land biomes sank. Continentalness now takes at
+        most 0.35 (`CONTINENT_NOISE`); ocean segments are still full oceans.
 - [x] **Fixed (2026-12-03): play-test feedback** on seed `-5956986707286621066`:
       - *Biomes started and stopped abruptly, cores were flat.* Cores are now 30 % of a segment (at least
         40 blocks either side of its centre) and keep as much of vanilla's noise as their biome's entry has
