@@ -4,8 +4,8 @@
 //! 14 blocks, with tuff ribs between them: plates about four wide to three tall, and no two panels
 //! line up. Each course is deepslate: bricks, tiles or polished, plain or mottled with a second kind,
 //! with stray blocks of basalt, tuff and cracked deepslate strewn through it and now and then a sea
-//! lantern on a face. A cap band of mixed deepslate and basalt runs along the top, whole
-//! but for a block or two chipped off its edges here and there.
+//! lantern on a face. The pillars and ribs run up to the very top; between them a cap band of
+//! mixed deepslate and basalt, whole but for a block or two chipped off its edges here and there.
 //!
 //! The pass that turns freshly generated chunks into ring (`plan_chunk`) also lives here: it clears
 //! everything outside the band, builds the walls and lays the floor between them in the walls'
@@ -187,15 +187,7 @@ impl Walls {
     /// The material at (`x`, `y`) of a wall slice `depth` blocks in from the band's edge, as if
     /// nothing had fallen.
     pub fn material(&self, x: i32, y: i32, depth: i32) -> &'static str {
-        if y >= self.ring.wall_top() - CAP_LAYERS {
-            let mut roll = self.hash(0x6361_7073, self.ring.wrap_x(x), y, depth) % 100;
-            for (block, weight) in CAP {
-                if roll < weight {
-                    return block;
-                }
-                roll -= weight;
-            }
-        }
+        // Pillars and the ribs between panels run all the way up, through the cap.
         let (bay, pos, width) = self.bay_of(x);
         if pos == 0 {
             return PILLAR;
@@ -204,6 +196,15 @@ impl Walls {
         let split = width / 2 + (self.hash(0x7370_6c69, bay, 0, 0) % 7) as i32 - 3;
         if pos == split {
             return RIB;
+        }
+        if y >= self.ring.wall_top() - CAP_LAYERS {
+            let mut roll = self.hash(0x6361_7073, self.ring.wrap_x(x), y, depth) % 100;
+            for (block, weight) in CAP {
+                if roll < weight {
+                    return block;
+                }
+                roll -= weight;
+            }
         }
         let panel = bay * 2 + i32::from(pos > split);
         // The panel's own courses.
@@ -452,6 +453,9 @@ mod tests {
         assert!(counts.keys().all(|b| Walls::palette().contains(b)));
         let top: std::collections::BTreeSet<_> = (0..64).map(|x| w.material(x, 148, 3)).collect();
         assert!(top.len() >= 4, "{top:?}");
+        // The pillars reach the top.
+        let pillar = (0..64).find(|&x| w.bay_of(x).1 == 0).unwrap();
+        assert_eq!(w.material(pillar, 148, 0), PILLAR);
     }
 
     #[test]

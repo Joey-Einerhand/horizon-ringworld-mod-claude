@@ -55,8 +55,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
 - [x] Our own wall (2026-12-07, `src/ring/wall.rs`): hull plating of polished basalt pillars round bays of
       about 32 blocks, tuff ribs, deepslate plates about 4 wide to 3 tall in staggered courses 10–14 tall
       (plain or mottled), stray basalt, tuff and cracked blocks strewn through them, scattered sea
-      lanterns, a cap of mixed blocks, whole but for small chips at its edges. Buttresses on the inner faces were considered and dropped. Replaced the ported wall; existing worlds get
-      the new pattern only in chunks generated from now on.
+      lanterns; pillars and ribs run to the top, a cap of mixed blocks between them, whole but for small
+      chips at its edges. Buttresses on the inner faces were considered and dropped. Replaced the ported
+      wall; existing worlds get the new pattern only in chunks generated from now on.
 - [x] World warp: the ring closes overhead once (engine, mod mixin).
 - [x] Chunks are shaped as the generator finishes them (engine chunk-shaper hook): void outside the band,
       walls on both rims, a solid floor; no flashes, no after-load pass.
