@@ -11,7 +11,7 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "85b1acdfa7a7a1142c36ebf7c7d0221584deb641"
+horizon = "c121e7b271c9a72cd74a94f45558a189a11785ff"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # The ring's shape in the world generator: a ring world's Overworld final_density, bounded by the
@@ -86,12 +86,21 @@ bindings = [
 ]
 
 # The loop seen: the Overworld bends along X with a radius of the circumference over 2π, so the
-# ring closes on itself exactly once overhead.
+# ring closes on itself exactly once overhead. The bend is the mod's (src/warp.rs): the first row
+# gives the renderer its shape at start, the second its parameters each frame.
+[[native.mixin]]
+id = "ring-world-warp-shape"
+target = "horizon_client::game::Game<'_>::world_warp_shape"
+kind = "OVERWRITE"
+fingerprint = "d1133c942dbd397866d8ccc78245599d1c88e087950c9350abb29ce789bd64f7"
+helper = "src/mixins/world_warp_shape.rs"
+bindings = []
+
 [[native.mixin]]
 id = "ring-world-warp"
 target = "horizon_client::game::Game<'_>::frame_world_warp"
 kind = "OVERWRITE"
-fingerprint = "63b9385ffebe6c8ce7ac959c14cd9bd04bb32cf119638e8c2b88d2b03c46cd9d"
+fingerprint = "3b0e161fc56e193831f385091a5db4eb841f7e7c17ca52b1712a3788cca3f3ad"
 helper = "src/mixins/world_warp.rs"
 bindings = [
     { name = "game", ty = "&Game<'_>", value = "&*self" },

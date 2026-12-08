@@ -25,6 +25,7 @@ pub mod planner;
 pub mod preset;
 pub mod ring;
 mod state;
+pub mod warp;
 
 use ring::{Ring, RingError, wall::Walls};
 
