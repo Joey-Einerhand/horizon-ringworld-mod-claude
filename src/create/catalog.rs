@@ -67,6 +67,16 @@ pub fn set(biome_names: Vec<String>, resources: &Path) {
     *guard = Some(Catalog { biomes, structures, structure_biomes });
 }
 
+/// Without the title screen (a dedicated server): the Overworld biomes from the game's biome
+/// table (`biome-parameters/overworld.json`), the same ones the belt is planned from.
+pub fn set_from_table(resources: &Path) {
+    let path = resources.join("biome-parameters").join("overworld.json");
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let Ok(table) = crate::belt::parse_table(&text) else { return };
+    let names: BTreeSet<String> = table.into_iter().map(|e| e.biome).collect();
+    set(names.into_iter().collect(), resources);
+}
+
 /// The game's Overworld structures and the biomes each can generate in, from its data folder.
 pub fn read_structures(resources: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let data = resources.join("data");

@@ -48,9 +48,39 @@ pub const CAVE_LAND: [(&str, &str); 3] = [
     ("minecraft:lush_caves", "minecraft:jungle"),
 ];
 
-/// A biome's default: always.
-pub fn default_biome(_id: &str) -> Tri {
-    Tri::Always
+/// Biomes off by default: each is a variant of a biome that stays on, with no mob, block,
+/// structure or landscape of its own.
+pub const TRIMMED_BIOMES: [&str; 21] = [
+    "minecraft:snowy_plains",
+    "minecraft:snowy_beach",
+    "minecraft:frozen_river",
+    "minecraft:taiga",
+    "minecraft:old_growth_pine_taiga",
+    "minecraft:old_growth_birch_forest",
+    "minecraft:stony_shore",
+    "minecraft:sparse_jungle",
+    "minecraft:savanna_plateau",
+    "minecraft:wooded_badlands",
+    "minecraft:grove",
+    "minecraft:snowy_slopes",
+    "minecraft:frozen_peaks",
+    "minecraft:stony_peaks",
+    "minecraft:windswept_gravelly_hills",
+    "minecraft:windswept_forest",
+    "minecraft:lukewarm_ocean",
+    "minecraft:deep_lukewarm_ocean",
+    "minecraft:cold_ocean",
+    "minecraft:deep_cold_ocean",
+    "minecraft:deep_frozen_ocean",
+];
+
+/// The defaults' version `encode` writes: options saved without it (version 1) had every
+/// biome on by default, and `decode` keeps them so, so an older world's belt stays as it was.
+const BIOME_DEFAULTS: u32 = 2;
+
+/// A biome's default: never for the trimmed variants, always otherwise.
+pub fn default_biome(id: &str) -> Tri {
+    if TRIMMED_BIOMES.contains(&id) { Tri::Never } else { Tri::Always }
 }
 
 /// A structure's default: always, except villages: only the plains village.
@@ -241,11 +271,19 @@ impl RingOptions {
             self.spawn_biome.clone().unwrap_or_else(|| "random".to_owned()).replace(':', "\\:"),
         );
         put("ringRiver", self.ring_river.to_string());
-        for (id, t) in &self.biomes {
-            put(&escape_key(&format!("biome.{id}")), t.key().to_owned());
+        put("biomeDefaults", BIOME_DEFAULTS.to_string());
+        // Every box the screen offers, default or not, so a later change of a default leaves a
+        // saved world as it was made. Without the catalog (a dedicated server) only the changed ones.
+        let catalog = super::catalog::get();
+        let biomes: std::collections::BTreeSet<&String> =
+            catalog.biomes.iter().chain(self.biomes.keys()).collect();
+        for id in biomes {
+            put(&escape_key(&format!("biome.{id}")), self.biome(id).key().to_owned());
         }
-        for (id, t) in &self.structures {
-            put(&escape_key(&format!("structure.{id}")), t.key().to_owned());
+        let structures: std::collections::BTreeSet<&String> =
+            catalog.structures.iter().chain(self.structures.keys()).collect();
+        for id in structures {
+            put(&escape_key(&format!("structure.{id}")), self.structure(id).key().to_owned());
         }
         out
     }
@@ -276,6 +314,12 @@ impl RingOptions {
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty() && v != "random");
         o.ring_river = map.get("ringRiver").is_some_and(|v| v.trim() == "true");
+        // Saved before the trim: a trimmed biome left out was on, as it then was by default.
+        if map.get("biomeDefaults").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(1) < 2 {
+            for id in TRIMMED_BIOMES {
+                o.set_biome(id, Tri::Always);
+            }
+        }
         for (k, v) in &map {
             let Some(t) = Tri::from_key(v.trim()) else { continue };
             if let Some(id) = k.strip_prefix("biome.") {
@@ -341,9 +385,30 @@ mod tests {
         o.spawn_biome = Some("minecraft:plains".into());
         o.ring_river = true;
         assert_eq!(RingOptions::decode(&o.encode()), o);
-        assert_eq!(RingOptions::decode(""), RingOptions::default());
+        assert_eq!(RingOptions::decode(&RingOptions::default().encode()), RingOptions::default());
         assert_eq!(o.circumference % 16, 0);
         assert_eq!(o.width % 16, 0);
+    }
+
+    #[test]
+    fn trimmed_biomes_are_off_by_default_but_stay_on_in_older_saves() {
+        let o = RingOptions::default();
+        assert_eq!(o.biome("minecraft:snowy_plains"), Tri::Never);
+        assert_eq!(o.biome("minecraft:plains"), Tri::Always);
+        assert_eq!(o.biome("minecraft:deep_ocean"), Tri::Always);
+        // Saved now: the trim holds, and a trimmed biome turned on stays on.
+        let mut on = RingOptions::default();
+        on.set_biome("minecraft:taiga", Tri::Always);
+        let back = RingOptions::decode(&on.encode());
+        assert_eq!(back.biome("minecraft:taiga"), Tri::Always);
+        assert_eq!(back.biome("minecraft:snowy_plains"), Tri::Never);
+        // Saved before the trim (no biomeDefaults): every biome left out was on.
+        let old = "size=default\nbiome.minecraft\\:jungle=never\n";
+        let back = RingOptions::decode(old);
+        for id in TRIMMED_BIOMES {
+            assert_eq!(back.biome(id), Tri::Always, "{id}");
+        }
+        assert_eq!(back.biome("minecraft:jungle"), Tri::Never);
     }
 
     #[test]

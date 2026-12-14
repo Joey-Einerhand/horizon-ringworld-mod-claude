@@ -281,16 +281,16 @@ mod tests {
             e("minecraft:plains", 0.0, 0.5),
             e("minecraft:desert", 0.8, 0.5),
             e("minecraft:ocean", 0.0, -0.5),
-            e("minecraft:snowy_plains", -0.8, 0.5),
+            e("minecraft:snowy_taiga", -0.8, 0.5),
         ];
         let set = |b: &[&str]| b.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
         let mut sb = BTreeMap::new();
         sb.insert("minecraft:village_plains".into(), set(&["minecraft:plains"]));
         sb.insert("minecraft:village_desert".into(), set(&["minecraft:desert"]));
         sb.insert("minecraft:desert_pyramid".into(), set(&["minecraft:desert"]));
-        sb.insert("minecraft:igloo".into(), set(&["minecraft:snowy_plains"]));
+        sb.insert("minecraft:igloo".into(), set(&["minecraft:snowy_taiga"]));
         sb.insert("minecraft:shipwreck".into(), set(&["minecraft:ocean"]));
-        sb.insert("minecraft:mineshaft".into(), set(&["minecraft:plains", "minecraft:desert", "minecraft:snowy_plains"]));
+        sb.insert("minecraft:mineshaft".into(), set(&["minecraft:plains", "minecraft:desert", "minecraft:snowy_taiga"]));
         sb.insert("minecraft:pillager_outpost".into(), set(&["minecraft:plains", "minecraft:desert"]));
         sb.insert("minecraft:jungle_pyramid".into(), set(&["minecraft:jungle"]));
         (Belt::plan(&table, &RingOptions::default(), 8192, 4), sb)
