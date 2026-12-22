@@ -10,7 +10,7 @@
 //!
 //! The pass that turns freshly generated chunks into ring (`plan_chunk`) also lives here: it clears
 //! everything outside the band, builds the walls and lays the floor between them: the hull's plating
-//! and bedrock (`hull`) at the bottom, the walls' material on top.
+//! (`hull`) at the bottom, the walls' material on top.
 
 use super::{
     Ring,

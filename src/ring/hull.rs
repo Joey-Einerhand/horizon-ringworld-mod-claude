@@ -5,10 +5,10 @@
 //! plate. No daylight reaches the void, so a lamp sits in the middle of every joint between two
 //! plates, on the ribs in every other row, and in a line along each wall.
 //!
-//! It is three layers at the world's bottom, between the walls. The plating is at Y -63, over air at
+//! It is two layers at the world's bottom, between the walls. The plating is at Y -63, over air at
 //! Y -64 that only the ribs stick out into: the game keeps no light under Y -64, so plates at the
-//! very bottom stayed black beside their own lamps. Bedrock is right above the plating, and keeps
-//! players from digging out of the band.
+//! very bottom stayed black beside their own lamps. The walls' material is right above the plating,
+//! and nothing down there is bedrock: players can dig through the floor and fall out of the band.
 
 use super::{
     Ring,
@@ -18,9 +18,8 @@ use super::{
 };
 
 /// Layers of hull at the world's bottom.
-pub const LAYERS: i32 = 3;
+pub const LAYERS: i32 = 2;
 
-const BARRIER: &str = "minecraft:bedrock";
 /// Plate materials with their weight out of 100: one a plate, all close in shade.
 const PLATES: [(&str, u64); 3] = [
     ("minecraft:polished_deepslate", 40),
@@ -82,7 +81,6 @@ impl Hull {
             0 if self.on_rib(x) => Some(self.plating(x, z - lo)),
             0 => Some(AIR),
             1 => Some(self.plating(x, z - lo)),
-            2 => Some(BARRIER),
             _ => None,
         }
     }
@@ -205,7 +203,7 @@ mod tests {
     use super::*;
     use crate::ring::{
         layout::{CIRCUMFERENCE_RANGE, max_width_for},
-        wall::Walls,
+        wall::{FLOOR_LAYERS, Walls},
     };
     use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -316,8 +314,6 @@ mod tests {
                     for y in -66..-55 {
                         let block = h.block(x, y, z);
                         assert_eq!(block.is_some(), land && (-64..-64 + LAYERS).contains(&y), "{x} {y} {z}");
-                        // The unbreakable layer has no holes, and never shows.
-                        assert_eq!(block == Some(BARRIER), land && y == -62);
                     }
                 }
             }
@@ -334,16 +330,16 @@ mod tests {
                 for run in walls.plan_chunk(cx, cz) {
                     assert_eq!((run.x.div_euclid(16), run.z.div_euclid(16)), (cx, cz));
                     assert!(run.y >= -64 && run.y + run.height as i32 <= 320);
-                    for y in run.y..(run.y + run.height as i32).min(-64 + LAYERS) {
+                    for y in run.y..(run.y + run.height as i32).min(-64 + FLOOR_LAYERS) {
                         assert!(bottom.insert((run.x, y, run.z), run.block).is_none(), "laid twice");
                     }
                 }
-                assert_eq!(bottom.len(), 256 * LAYERS as usize);
+                assert_eq!(bottom.len(), 256 * FLOOR_LAYERS as usize);
                 for ((x, y, z), block) in bottom {
-                    match h.block(x, y, z) {
-                        Some(hull) => assert_eq!(block, hull),
-                        None => assert_ne!(block, BARRIER),
+                    if let Some(hull) = h.block(x, y, z) {
+                        assert_eq!(block, hull);
                     }
+                    assert_ne!(block, "minecraft:bedrock", "players can dig out");
                 }
             }
         }
