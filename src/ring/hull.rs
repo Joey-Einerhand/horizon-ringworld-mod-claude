@@ -2,7 +2,8 @@
 //! blocks. Heavy riveted ribs cross the band about every 48 blocks round the ring, and between them
 //! lie rows of steel plates about 22 long and 10 wide, each row staggered half a plate from the
 //! next, with dark seams, a riveted seam every fourth row, and now and then a grille or a hatch in a
-//! plate.
+//! plate. No daylight reaches the void, so a lamp sits in the middle of every joint between two
+//! plates, and on the ribs in every other row.
 //!
 //! It is two layers at the world's bottom, between the walls: the plating at Y -64, which only the
 //! void sees, and bedrock right above it. Nothing can be placed under Y -64, so the layer facing the
@@ -31,6 +32,8 @@ const RIVET: &str = "minecraft:polished_basalt";
 const RIB: &str = "minecraft:polished_tuff";
 const RIB_RIVET: &str = "minecraft:polished_andesite";
 const SLOT: &str = "minecraft:black_concrete";
+/// The walls' lamp.
+const LAMP: &str = "minecraft:sea_lantern";
 
 /// About how far apart the ribs are. They share the circumference evenly, so a whole number fits
 /// any ring and the spacing varies by a block at most.
@@ -98,16 +101,19 @@ impl Hull {
         let frame = ((i64::from(x + 1) * i64::from(self.frames) - 1) / i64::from(self.ring.circumference)) as i32;
         let row = ((across + 1) * self.rows - 1) / (self.row_start(self.rows));
         let pos = x - self.frame_start(frame);
+        let in_row = across - self.row_start(row) - 1;
+        let mid_row = in_row == (self.row_start(row + 1) - self.row_start(row) - 1) / 2;
         if pos < RIB_WIDTH {
-            // Rivets in turn on its two blocks.
+            // Rivets in turn on its two blocks, and a lamp where the row has a joint only halfway
+            // to the next rib.
             return match pos {
                 0 | 3 => SEAM,
+                1 if mid_row && row % 2 == 0 => LAMP,
                 _ if across % 4 == (pos - 1) * 2 => RIB_RIVET,
                 _ => RIB,
             };
         }
         let pos = pos - RIB_WIDTH;
-        let in_row = across - self.row_start(row) - 1;
         if in_row < 0 {
             let riveted = row.min(self.rows - row) % RIVETED == 0;
             return if riveted && pos % 4 == 1 { RIVET } else { SEAM };
@@ -116,7 +122,7 @@ impl Hull {
         let length = self.frame_start(frame + 1) - self.frame_start(frame) - RIB_WIDTH;
         let joints = if row % 2 == 0 { [length / 2, length] } else { [length / 4, length * 3 / 4] };
         if joints.contains(&pos) {
-            return SEAM;
+            return if mid_row { LAMP } else { SEAM };
         }
         let plate = joints.iter().filter(|&&joint| joint < pos).count();
         let start = if plate == 0 { 0 } else { joints[plate - 1] + 1 };
@@ -231,9 +237,28 @@ mod tests {
             for f in 0..h.frames {
                 let x = h.frame_start(f);
                 assert_eq!((h.plating(x, 5), h.plating(x + 3, 5)), (SEAM, SEAM));
-                assert!([RIB, RIB_RIVET].contains(&h.plating(x + 1, 5)));
+                assert!([RIB, RIB_RIVET].contains(&h.plating(x + 1, 2)));
                 for r in 0..=h.rows {
                     assert_eq!(h.plating(x + RIB_WIDTH, h.row_start(r)), SEAM);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_spot_is_out_of_the_lamps_reach() {
+        for (c, w) in [(2048, 128), (16384, 256)] {
+            let h = hull(c, w);
+            let land = w - 2 * THICKNESS;
+            let lamps: Vec<[i32; 2]> = (-20..120)
+                .flat_map(|x| (0..land).map(move |a| [x, a]))
+                .filter(|&[x, a]| h.plating(x, a) == LAMP)
+                .collect();
+            for x in 0..100 {
+                for a in 0..land {
+                    // A lamp's light, 15 at it, drops by one a block: some is left everywhere.
+                    let near = lamps.iter().map(|l| (l[0] - x).abs() + (l[1] - a).abs()).min().unwrap();
+                    assert!(near <= 14, "{w}: {x} {a} is {near} from a lamp");
                 }
             }
         }
@@ -299,7 +324,7 @@ mod tests {
         // Grilles are there, but few.
         assert!((0.001..0.02).contains(&share(SLOT)), "{}", share(SLOT));
         assert_eq!(PLATES.iter().map(|p| p.1).sum::<u64>(), 100);
-        // The plates, the seam, the rib, both rivets and the slot: every block shows up.
-        assert_eq!(counts.len(), PLATES.len() + 5);
+        // The plates, the seam, the rib, both rivets, the slot and the lamp: every block shows up.
+        assert_eq!(counts.len(), PLATES.len() + 6);
     }
 }
