@@ -3,7 +3,7 @@
 
 use super::map::{self, Cell, Grid};
 use super::markers::{ATLAS, Atlas, Edit};
-use super::net::{self, Incoming, Markers, RingInfo, WireMarker};
+use super::net::{self, Incoming, Markers, RingInfo, StyledMarker, StyledMarkers, WireMarker};
 use super::view::Ring;
 use mod_api::{Holder, PlayerRef, ServerHost};
 use std::collections::HashMap;
@@ -95,6 +95,15 @@ fn start_pass(ring: Ring, first: i32) -> u64 {
 
 fn send_markers(host: &mut dyn ServerHost, player: PlayerRef, atlas: &Atlas) {
     let Some(t) = net::TOKENS.get() else { return };
+    let styled = StyledMarkers {
+        markers: atlas.markers.iter().map(StyledMarker::from).collect(),
+    };
+    match t.styled_markers.send(host, player, &styled) {
+        // A client from before styles: the plain markers below.
+        Err(e) if net::unsupported(&e) => {}
+        Err(e) => return eprintln!("ringworld atlas: markers not sent: {e:?}"),
+        Ok(_) => return,
+    }
     let value = Markers {
         markers: atlas.markers.iter().map(WireMarker::from).collect(),
     };
@@ -186,6 +195,12 @@ fn hello(host: &mut dyn ServerHost, player: PlayerRef) {
     if let Err(e) = t.ring.send(host, player, &info) {
         eprintln!("ringworld atlas: ring not sent: {e:?}");
         return;
+    }
+    let biomes = net::biomes_payload(crate::belt::current().as_ref().map(|(belt, _)| belt));
+    if let Err(e) = t.biomes.send(host, player, &biomes)
+        && !net::unsupported(&e)
+    {
+        eprintln!("ringworld atlas: biomes not sent: {e:?}");
     }
     let atlas = atlas_of(host, player);
     send_markers(host, player, &atlas);

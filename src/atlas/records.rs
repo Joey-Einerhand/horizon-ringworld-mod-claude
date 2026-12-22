@@ -162,6 +162,7 @@ pub fn merge_chosen(host: &mut dyn ServerHost, player: PlayerRef, id: i64, take:
 
 #[cfg(test)]
 mod tests {
+    use super::super::icons::Style;
     use super::*;
 
     fn m(id: i64, name: &str, x: i32, auto: bool) -> Marker {
@@ -170,7 +171,19 @@ mod tests {
             name: name.into(),
             pos: [x, 64, 0],
             auto,
+            style: Style::default(),
         }
+    }
+
+    #[test]
+    fn a_merged_marker_keeps_its_icon_and_colour() {
+        let style = Style::parse(Some("skull"), Some("red"));
+        let theirs = Marker { style, ..m(1, "Mine", 500, false) };
+        let mut a = Atlas {
+            markers: vec![m(1, "Home", 0, false)],
+        };
+        assert_eq!(merge(&mut a, &[theirs], Take::All, false), 1);
+        assert_eq!((a.markers[0].style, a.markers[1].style), (Style::default(), style));
     }
 
     #[test]
