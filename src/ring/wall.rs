@@ -9,18 +9,19 @@
 //! and there.
 //!
 //! The pass that turns freshly generated chunks into ring (`plan_chunk`) also lives here: it clears
-//! everything outside the band, builds the walls and lays the floor between them in the walls'
-//! material.
+//! everything outside the band, builds the walls and lays the floor between them: the hull's plating
+//! and bedrock (`hull`) at the bottom, the walls' material on top.
 
 use super::{
     Ring,
+    hull::Hull,
     layout::{THICKNESS, WORLD_HEIGHT, WORLD_MIN_Y},
     noise_map::mix,
 };
 
 pub const AIR: &str = "minecraft:air";
 /// The interior floor: this many layers at the world's bottom, where vanilla puts its bedrock and
-/// deepslate, become the walls' material.
+/// deepslate, become the hull and, over its `hull::LAYERS`, the walls' material.
 pub const FLOOR_LAYERS: i32 = 5;
 /// Interior columns this close to a wall are cleared above the wall top: crowns of trees that grew on
 /// the wall reach over them.
@@ -275,6 +276,7 @@ impl Walls {
         let (x0, z0) = (chunk_x * 16, chunk_z * 16);
         let world_top = WORLD_MIN_Y + WORLD_HEIGHT;
         let top = r.wall_top();
+        let hull = Hull::new(*r);
         let mut runs = Vec::new();
         for x in x0..x0 + 16 {
             for z in z0..z0 + 16 {
@@ -285,8 +287,9 @@ impl Walls {
                 } else {
                     let d = r.depth(z);
                     for layer in 0..FLOOR_LAYERS {
-                        let block = self.material(x, WORLD_MIN_Y + d + layer, 1);
-                        runs.push(Run { x, z, y: WORLD_MIN_Y + layer, height: 1, block });
+                        let y = WORLD_MIN_Y + layer;
+                        let block = hull.block(x, y, z).unwrap_or_else(|| self.material(x, y + d, 1));
+                        runs.push(Run { x, z, y, height: 1, block });
                     }
                     if d - THICKNESS < OVERHANG && top < world_top {
                         runs.push(Run { x, z, y: top, height: (world_top - top) as u32, block: AIR });

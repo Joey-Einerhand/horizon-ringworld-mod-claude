@@ -715,6 +715,11 @@ pub fn ring_belt(
     packs: &[Option<String>],
     pack_sets: &[(String, String)],
 ) -> Vec<(String, String, String)> {
+    // A dedicated server never shows the title screen that lists the biomes and structures: list
+    // them here, before the world's options are saved, so it saves every box too.
+    if !crate::create::catalog::known() {
+        crate::create::catalog::set_from_table(resources);
+    }
     let result = (|| -> Result<Vec<(String, String, String)>, String> {
         crate::planner::set_current(None);
         let Some(settings) = world_ring(world_root)? else {

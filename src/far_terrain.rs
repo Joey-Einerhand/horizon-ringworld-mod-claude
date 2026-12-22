@@ -3,8 +3,8 @@
 // far-terrain source so each column the sampler gives passes `generator::far_column`: void outside
 // the band, a wall up to the wall top on the rims, the generator's own inside.
 //
-// The engine sends requests past the seam to the stored copy (`Streaming::lod_source`, periodic
-// levels) and samples narrow far cells at a density step on their own (`lod_grid`), so neither is
+// The engine sends requests past the seam to the stored copy (`Streaming::lod_source`, the chunk
+// alias) and samples narrow far cells at a density step on their own (`lod_grid`), so neither is
 // done here.
 
 use horizon_client::{

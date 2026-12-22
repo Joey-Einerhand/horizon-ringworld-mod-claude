@@ -505,7 +505,7 @@ fn entry_tooltip(o: &RingOptions, cat: &Catalog, kind: Kind, id: &str) -> Vec<St
         }
         Kind::Structure => {
             lines.push(o.structure(id).label().to_owned());
-            lines.push(format!("Default: {}", tri_word(options::default_structure(id))));
+            lines.push(format!("Default: {}", tri_word(o.default_structure(id))));
             if homeless(o, cat, id) {
                 lines.push("Warning: none of its biomes are on the ring, so it can't be placed.".to_owned());
             }
