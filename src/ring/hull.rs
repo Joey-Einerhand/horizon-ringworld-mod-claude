@@ -3,21 +3,22 @@
 //! lie rows of steel plates about 22 long and 10 wide, each row staggered half a plate from the
 //! next, with dark seams, a riveted seam every fourth row, and now and then a grille or a hatch in a
 //! plate. No daylight reaches the void, so a lamp sits in the middle of every joint between two
-//! plates, and on the ribs in every other row.
+//! plates, on the ribs in every other row, and in a line along each wall.
 //!
-//! It is two layers at the world's bottom, between the walls: the plating at Y -64, which only the
-//! void sees, and bedrock right above it. Nothing can be placed under Y -64, so the layer facing the
-//! void has to be the one that looks right, and bedrock doesn't: the bedrock behind it is what keeps
+//! It is three layers at the world's bottom, between the walls. The plating is at Y -63, over air at
+//! Y -64 that only the ribs stick out into: the game keeps no light under Y -64, so plates at the
+//! very bottom stayed black beside their own lamps. Bedrock is right above the plating, and keeps
 //! players from digging out of the band.
 
 use super::{
     Ring,
     layout::{THICKNESS, WORLD_MIN_Y},
     noise_map::mix,
+    wall::AIR,
 };
 
 /// Layers of hull at the world's bottom.
-pub const LAYERS: i32 = 2;
+pub const LAYERS: i32 = 3;
 
 const BARRIER: &str = "minecraft:bedrock";
 /// Plate materials with their weight out of 100: one a plate, all close in shade.
@@ -78,8 +79,10 @@ impl Hull {
             return None;
         }
         match y - WORLD_MIN_Y {
-            0 => Some(self.plating(x, z - lo)),
-            1 => Some(BARRIER),
+            0 if self.on_rib(x) => Some(self.plating(x, z - lo)),
+            0 => Some(AIR),
+            1 => Some(self.plating(x, z - lo)),
+            2 => Some(BARRIER),
             _ => None,
         }
     }
@@ -94,27 +97,42 @@ impl Hull {
         r * (self.ring.width - 2 * THICKNESS - 1) / self.rows
     }
 
-    /// The outer layer at `x`, `across` blocks from the land's edge.
+    /// The last frame that starts at or before `x`, which is wrapped.
+    fn frame_of(&self, x: i32) -> i32 {
+        ((i64::from(x + 1) * i64::from(self.frames) - 1) / i64::from(self.ring.circumference)) as i32
+    }
+
+    /// Whether a rib's riveted blocks cross the band at `x`: they stand out from the plating.
+    fn on_rib(&self, x: i32) -> bool {
+        let x = self.ring.wrap_x(x);
+        [1, 2].contains(&(x - self.frame_start(self.frame_of(x))))
+    }
+
+    /// The plating at `x`, `across` blocks from the land's edge.
     fn plating(&self, x: i32, across: i32) -> &'static str {
         let x = self.ring.wrap_x(x);
-        // The last frame and the last row that start at or before the block.
-        let frame = ((i64::from(x + 1) * i64::from(self.frames) - 1) / i64::from(self.ring.circumference)) as i32;
+        // The frame and the last row that start at or before the block.
+        let frame = self.frame_of(x);
         let row = ((across + 1) * self.rows - 1) / (self.row_start(self.rows));
         let pos = x - self.frame_start(frame);
         let in_row = across - self.row_start(row) - 1;
         let mid_row = in_row == (self.row_start(row + 1) - self.row_start(row) - 1) / 2;
         if pos < RIB_WIDTH {
-            // Rivets in turn on its two blocks, and a lamp where the row has a joint only halfway
-            // to the next rib.
+            // Rivets in turn on its two blocks, and lamps to both sides where the row has a joint
+            // only halfway to the next rib.
             return match pos {
                 0 | 3 => SEAM,
-                1 if mid_row && row % 2 == 0 => LAMP,
+                _ if mid_row && row % 2 == 0 => LAMP,
                 _ if across % 4 == (pos - 1) * 2 => RIB_RIVET,
                 _ => RIB,
             };
         }
         let pos = pos - RIB_WIDTH;
         if in_row < 0 {
+            // Running lights along both walls, where no row beyond helps to light the plates.
+            if [0, self.rows].contains(&row) && pos % 12 == 6 {
+                return LAMP;
+            }
             let riveted = row.min(self.rows - row) % RIVETED == 0;
             return if riveted && pos % 4 == 1 { RIVET } else { SEAM };
         }
@@ -204,7 +222,9 @@ mod tests {
             let h = hull(c, 128);
             for x in -100..100 {
                 for z in -42..=41 {
-                    assert_eq!(h.block(x, -64, z), h.block(x + c, -64, z), "{c}: {x} {z}");
+                    for y in [-64, -63] {
+                        assert_eq!(h.block(x, y, z), h.block(x + c, y, z), "{c}: {x} {y} {z}");
+                    }
                 }
             }
             // A whole rib starts at the seam and the last frame ends on it.
@@ -246,19 +266,39 @@ mod tests {
     }
 
     #[test]
-    fn no_spot_is_out_of_the_lamps_reach() {
+    fn the_lamps_light_every_plate() {
         for (c, w) in [(2048, 128), (16384, 256)] {
             let h = hull(c, w);
-            let land = w - 2 * THICKNESS;
-            let lamps: Vec<[i32; 2]> = (-20..120)
-                .flat_map(|x| (0..land).map(move |a| [x, a]))
-                .filter(|&[x, a]| h.plating(x, a) == LAMP)
-                .collect();
-            for x in 0..100 {
-                for a in 0..land {
-                    // A lamp's light, 15 at it, drops by one a block: some is left everywhere.
-                    let near = lamps.iter().map(|l| (l[0] - x).abs() + (l[1] - a).abs()).min().unwrap();
-                    assert!(near <= 14, "{w}: {x} {a} is {near} from a lamp");
+            let [lo, hi] = h.ring.interior();
+            // Four frames of the air under the plates, lit as the game does it: 15 at a lamp, one
+            // less each block, and never through a rib.
+            let mut light = BTreeMap::new();
+            let mut edge = Vec::new();
+            for x in -60..150 {
+                for z in lo..=hi {
+                    let (under, plate) = (h.block(x, -64, z).unwrap(), h.block(x, -63, z).unwrap());
+                    if under == LAMP {
+                        edge.push((x, z, 15));
+                    } else if under == AIR && plate == LAMP {
+                        edge.push((x, z, 14));
+                        light.insert((x, z), 14);
+                    }
+                }
+            }
+            while let Some((x, z, level)) = edge.pop() {
+                for at in [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)] {
+                    let inside = (-60..150).contains(&at.0) && (lo..=hi).contains(&at.1);
+                    if inside && h.block(at.0, -64, at.1) == Some(AIR) && light.get(&at).is_none_or(|&l| l < level - 1) {
+                        light.insert(at, level - 1);
+                        edge.push((at.0, at.1, level - 1));
+                    }
+                }
+            }
+            for x in 0..h.frame_start(2) {
+                for z in lo..=hi {
+                    if h.block(x, -64, z) == Some(AIR) {
+                        assert!(light.get(&(x, z)).is_some_and(|&l| l >= 1), "{w}: {x} {z} is dark");
+                    }
                 }
             }
         }
@@ -276,7 +316,7 @@ mod tests {
                         let block = h.block(x, y, z);
                         assert_eq!(block.is_some(), land && (-64..-64 + LAYERS).contains(&y), "{x} {y} {z}");
                         // The unbreakable layer has no holes, and never shows.
-                        assert_eq!(block == Some(BARRIER), land && y == -63);
+                        assert_eq!(block == Some(BARRIER), land && y == -62);
                     }
                 }
             }
@@ -314,7 +354,7 @@ mod tests {
         let mut counts = BTreeMap::new();
         for x in 0..4800 {
             for z in -106..=105 {
-                *counts.entry(h.block(x, -64, z).unwrap()).or_insert(0u32) += 1;
+                *counts.entry(h.block(x, -63, z).unwrap()).or_insert(0u32) += 1;
             }
         }
         let share = |b: &str| f64::from(counts[b]) / f64::from(4800 * 212);

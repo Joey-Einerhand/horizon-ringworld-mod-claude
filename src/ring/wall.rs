@@ -398,9 +398,10 @@ mod tests {
             }
         }
         let runs = w.plan_chunk(10, -7);
-        let floor: Vec<_> = runs.iter().filter(|r| r.z == -100 && r.block != AIR).collect();
+        // All five floor layers, the hull's open one at the bottom among them.
+        let floor: Vec<_> = runs.iter().filter(|r| r.z == -100 && r.y < -59).collect();
         assert_eq!(floor.len(), 16 * FLOOR_LAYERS as usize);
-        assert!(floor.iter().all(|r| r.height == 1 && (-64..-59).contains(&r.y)));
+        assert!(floor.iter().all(|r| r.height == 1 && (r.block != AIR || r.y == -64)));
     }
 
     #[test]
