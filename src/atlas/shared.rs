@@ -1,6 +1,7 @@
 //! What the Atlas keeps for the whole world rather than one player: Atlas Records' snapshots and
 //! Atlas Link groups, in `horizon-mod-data/ringworld/atlas.json` of the world.
 
+use super::icons::Style;
 use super::markers::Marker;
 use mod_api::{ConfigPath, ServerHost, serde_json};
 use serde_json::{Value, json};
@@ -51,7 +52,10 @@ impl Shared {
 }
 
 fn marker_json(m: &Marker) -> Value {
-    json!({"id": m.id, "name": m.name, "pos": m.pos, "auto": m.auto})
+    json!({
+        "id": m.id, "name": m.name, "pos": m.pos, "auto": m.auto,
+        "icon": m.style.icon.name(), "colour": m.style.colour.name(),
+    })
 }
 
 fn marker_of(v: &Value) -> Option<Marker> {
@@ -65,6 +69,11 @@ fn marker_of(v: &Value) -> Option<Marker> {
             pos.get(2)?.as_i64()? as i32,
         ],
         auto: v.get("auto").and_then(Value::as_bool).unwrap_or(false),
+        // Records and groups made before markers had a style get the default.
+        style: Style::parse(
+            v.get("icon").and_then(Value::as_str),
+            v.get("colour").and_then(Value::as_str),
+        ),
     })
 }
 
@@ -193,6 +202,7 @@ mod tests {
             name: "Home".into(),
             pos: [1, -2, 3],
             auto: false,
+            style: Style::parse(Some("star"), Some("lime")),
         };
         let mut s = Shared::default();
         let id = s.new_id();
@@ -212,5 +222,18 @@ mod tests {
         });
         assert_eq!(decode(&encode(&s)), s);
         assert_eq!(s.group_of(u128::MAX).map(|g| g.id), Some(2));
+    }
+
+    #[test]
+    fn a_record_made_before_styles_loads_and_merges() {
+        use crate::atlas::{markers::Atlas, records};
+        let s = decode(
+            r#"{"next": 1, "groups": [], "records": {"1": {"owner": "ab", "owner_name": "Alex",
+            "markers": [{"id": 5, "name": "Home", "pos": [1, -2, 3], "auto": false}]}}}"#,
+        );
+        let mut atlas = Atlas::default();
+        assert_eq!(records::merge(&mut atlas, &s.records[&1].markers, records::Take::All, false), 1);
+        let m = &atlas.markers[0];
+        assert_eq!((m.name.as_str(), m.pos, m.style), ("Home", [1, -2, 3], Style::default()));
     }
 }

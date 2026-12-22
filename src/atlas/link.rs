@@ -39,6 +39,18 @@ fn union(a: &Atlas, b: &Atlas) -> Atlas {
     out
 }
 
+/// A member's markers brought up to date with their group's: the group has seen every edit since,
+/// so its copy of a marker they both have is the newer one (its name, its icon, its colour).
+fn catch_up(own: &Atlas, group: &Atlas) -> Atlas {
+    let mut out = own.clone();
+    for m in &mut out.markers {
+        if let Some(newer) = group.markers.iter().find(|g| g.id == m.id) {
+            *m = newer.clone();
+        }
+    }
+    union(&out, group)
+}
+
 /// Give every online member of `player`'s group (and the group) the marker set `atlas`.
 fn share(host: &mut dyn ServerHost, player: PlayerRef, atlas: &Atlas) {
     let members = shared::with(host, |s| match s.group_of_mut(player.uuid()) {
@@ -102,7 +114,7 @@ pub fn login(host: &mut dyn ServerHost, player: PlayerRef) {
     });
     if let Some(group) = group {
         let own = super::server::atlas_of(host, player);
-        let merged = union(&own, &group);
+        let merged = catch_up(&own, &group);
         if merged != own {
             super::server::set_atlas(host, player, merged.clone());
         }
@@ -194,5 +206,30 @@ pub fn unlink(host: &mut dyn ServerHost, player: PlayerRef) {
         if let Some(p) = online(host, m) {
             send_state(host, p);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::icons::Style;
+    use super::super::markers::Marker;
+    use super::*;
+
+    #[test]
+    fn a_member_who_was_away_gets_the_groups_names_icons_and_colours() {
+        let m = |id: i64, name: &str, icon| Marker {
+            id,
+            name: name.into(),
+            pos: [id as i32 * 100, 64, 0],
+            auto: false,
+            style: Style::parse(Some(icon), Some("blue")),
+        };
+        let own = Atlas {
+            markers: vec![m(1, "Home", "dot"), m(2, "Mine", "dot")],
+        };
+        let group = Atlas {
+            markers: vec![m(1, "Base", "house"), m(2, "Mine", "pickaxe"), m(3, "Farm", "crop")],
+        };
+        assert_eq!(catch_up(&own, &group), group);
     }
 }

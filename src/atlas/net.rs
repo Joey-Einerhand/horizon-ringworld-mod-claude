@@ -1,11 +1,19 @@
 //! The Atlas payloads. A client opening the screen says hello; the server answers with the ring's
 //! measures, the player's markers and the map in tiles. The client sends its marker edits.
 //! Handlers only queue what arrived: the server acts on it in its tick, where it has the host.
+//!
+//! The game refuses a join when a required payload's fields differ, so the first ones stay as they
+//! are. What came later (markers' styles, the biomes) has optional payloads of its own: a peer
+//! from before them gets the plain ones.
 
+use super::icons::Style;
+use super::labels::{self, Stretch};
 use super::map::{self, Cell};
 use super::markers::{self, Edit, Marker};
 use super::view::Ring;
-use mod_api::{ClientHost, PayloadCodec, PayloadId, PlayerRef, Registrar, ToClient, ToServer};
+use mod_api::{
+    ClientHost, PayloadCodec, PayloadId, PayloadSendError, PlayerRef, Registrar, ToClient, ToServer,
+};
 use std::sync::{Mutex, OnceLock};
 
 #[derive(PayloadCodec, Clone, Debug)]
@@ -92,6 +100,59 @@ pub struct MarkerEdit {
     pub marker: WireMarker,
 }
 
+/// A marker with its icon and colour, by name, so a peer that knows fewer can still read it.
+#[derive(PayloadCodec, Clone, Debug, PartialEq, Eq)]
+pub struct StyledMarker {
+    pub marker: WireMarker,
+    pub icon: String,
+    pub colour: String,
+}
+
+/// `Markers` for a client that knows styles.
+#[derive(PayloadCodec, Clone, Debug)]
+pub struct StyledMarkers {
+    pub markers: Vec<StyledMarker>,
+}
+
+/// A marker added or changed by a client that knows styles (removing stays with `MarkerEdit`).
+#[derive(PayloadCodec, Clone, Debug)]
+pub struct StyledEdit {
+    pub marker: StyledMarker,
+}
+
+/// A biome's stretch of the ring: its id, first X and length in blocks.
+#[derive(PayloadCodec, Clone, Debug, PartialEq, Eq)]
+pub struct BiomeStretch {
+    pub biome: String,
+    pub start: i32,
+    pub len: i32,
+}
+
+/// The belt's biomes, for the names along the band. None in a world without a belt.
+#[derive(PayloadCodec, Clone, Debug)]
+pub struct Biomes {
+    pub biomes: Vec<BiomeStretch>,
+}
+
+impl From<&Marker> for StyledMarker {
+    fn from(m: &Marker) -> Self {
+        Self {
+            marker: m.into(),
+            icon: m.style.icon.name().to_owned(),
+            colour: m.style.colour.name().to_owned(),
+        }
+    }
+}
+
+impl From<&StyledMarker> for Marker {
+    fn from(m: &StyledMarker) -> Self {
+        Self {
+            style: Style::parse(Some(&m.icon), Some(&m.colour)),
+            ..Self::from(&m.marker)
+        }
+    }
+}
+
 impl From<&Marker> for WireMarker {
     fn from(m: &Marker) -> Self {
         Self {
@@ -112,6 +173,7 @@ impl From<&WireMarker> for Marker {
             name: markers::clean_name(&m.name),
             pos: [m.x, m.y, m.z],
             auto: m.auto,
+            style: Style::default(),
         }
     }
 }
@@ -128,6 +190,9 @@ pub struct Tokens {
     pub unlink: ToServer<Unlink>,
     pub detail_request: ToServer<DetailRequest>,
     pub detail_tile: ToClient<DetailTile>,
+    pub styled_markers: ToClient<StyledMarkers>,
+    pub styled_edit: ToServer<StyledEdit>,
+    pub biomes: ToClient<Biomes>,
 }
 
 pub static TOKENS: OnceLock<Tokens> = OnceLock::new();
@@ -160,7 +225,7 @@ pub fn register(registrar: &mut dyn Registrar) {
         let edit = if value.remove {
             Edit::Remove(value.marker.id)
         } else {
-            Edit::Put(Marker::from(&value.marker))
+            Edit::PutPlain(Marker::from(&value.marker))
         };
         INCOMING.lock().unwrap().push(Incoming::Edit(player, edit));
         Ok(())
@@ -173,6 +238,8 @@ pub fn register(registrar: &mut dyn Registrar) {
             thickness: v.thickness as f32,
             wall_top: v.wall_top as f32,
         }));
+        // This ring's biomes come right behind it, from a server that sends them.
+        labels::set(Vec::new());
         Ok(())
     });
     let tile = view.play_to_client_typed::<Tile>(id("atlas_tile"), |v, _| {
@@ -231,6 +298,21 @@ pub fn register(registrar: &mut dyn Registrar) {
         map::receive_detail(v.cell as i32, v.tile, cells);
         Ok(())
     });
+    let mut later = view.optional();
+    let styled_markers = later.play_to_client_typed::<StyledMarkers>(id("atlas_styled_markers"), |v, _| {
+        markers::client_set(v.markers.iter().map(Marker::from).collect());
+        Ok(())
+    });
+    let styled_edit = later.play_to_server_typed::<StyledEdit>(id("atlas_styled_edit"), |v, cx| {
+        let player = cx.player().map_err(|e| format!("{e:?}"))?;
+        let edit = Edit::Put(Marker::from(&v.marker));
+        INCOMING.lock().unwrap().push(Incoming::Edit(player, edit));
+        Ok(())
+    });
+    let biomes = later.play_to_client_typed::<Biomes>(id("atlas_biomes"), |v, _| {
+        labels::set(stretches(&v));
+        Ok(())
+    });
     let _ = TOKENS.set(Tokens {
         hello,
         edit,
@@ -243,6 +325,9 @@ pub fn register(registrar: &mut dyn Registrar) {
         unlink,
         detail_request,
         detail_tile,
+        styled_markers,
+        styled_edit,
+        biomes,
     });
 }
 
@@ -285,8 +370,19 @@ pub fn flush(host: &mut dyn ClientHost) {
         }
     }
     for edit in markers::take_outgoing() {
+        if let Edit::Put(m) = &edit {
+            match t.styled_edit.send(host, &StyledEdit { marker: m.into() }) {
+                // A server from before styles: the plain edit below.
+                Err(e) if unsupported(&e) => {}
+                Err(e) => {
+                    eprintln!("ringworld atlas: marker edit not sent: {e:?}");
+                    continue;
+                }
+                Ok(_) => continue,
+            }
+        }
         let value = match &edit {
-            Edit::Put(m) => MarkerEdit {
+            Edit::Put(m) | Edit::PutPlain(m) => MarkerEdit {
                 remove: false,
                 marker: WireMarker::from(m),
             },
@@ -308,10 +404,136 @@ pub fn flush(host: &mut dyn ClientHost) {
     }
 }
 
+/// Whether a send failed only because the peer is from before that payload.
+pub fn unsupported(e: &PayloadSendError) -> bool {
+    matches!(e, PayloadSendError::UnsupportedPeer(_))
+}
+
+/// The belt's stretches, as sent.
+pub fn biomes_payload(belt: Option<&crate::belt::Belt>) -> Biomes {
+    let segments = belt.map_or(&[][..], |b| &b.segments);
+    Biomes {
+        biomes: segments
+            .iter()
+            .map(|s| BiomeStretch {
+                biome: s.biome.clone(),
+                start: s.start,
+                len: s.len,
+            })
+            .collect(),
+    }
+}
+
+/// The stretches received, with names to read.
+fn stretches(v: &Biomes) -> Vec<Stretch> {
+    v.biomes
+        .iter()
+        .map(|b| Stretch {
+            name: crate::create::options::pretty(&b.biome),
+            start: b.start,
+            len: b.len,
+        })
+        .collect()
+}
+
 pub fn tile_payload(tile: i32, cells: &[Cell]) -> Tile {
     Tile {
         tile,
         heights: cells.iter().map(|c| c.height).collect(),
         colours: cells.iter().map(|c| c.rgb as i32).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mod_api::{decode_payload, encode_payload, payload_schema};
+
+    fn marker() -> Marker {
+        Marker {
+            id: 5,
+            name: "Home".into(),
+            pos: [-1, 2, 3],
+            auto: false,
+            style: Style::parse(Some("portal"), Some("purple")),
+        }
+    }
+
+    #[test]
+    fn a_styled_marker_arrives_as_it_was_sent() {
+        let sent = StyledMarkers {
+            markers: vec![(&marker()).into()],
+        };
+        let got: StyledMarkers = decode_payload(&encode_payload(&sent, 4096).unwrap()).unwrap();
+        assert_eq!(Marker::from(&got.markers[0]), marker());
+    }
+
+    #[test]
+    fn a_plain_marker_from_an_older_peer_arrives_with_the_default_style() {
+        // The bytes as versions before styles write them: remove, id, name, x, y, z, auto.
+        let mut old = vec![0u8];
+        old.extend(5i64.to_be_bytes());
+        old.push(4);
+        old.extend(b"Home");
+        for v in [-1i32, 2, 3] {
+            old.extend(v.to_be_bytes());
+        }
+        old.push(0);
+        let got: MarkerEdit = decode_payload(&old).unwrap();
+        assert!(!got.remove);
+        let want = Marker {
+            style: Style::default(),
+            ..marker()
+        };
+        assert_eq!(Marker::from(&got.marker), want);
+        // And an older peer reads what this version sends it.
+        assert_eq!(encode_payload(&got, 4096).unwrap(), old);
+    }
+
+    #[test]
+    fn an_icon_this_version_does_not_know_becomes_the_default() {
+        let odd = StyledMarker {
+            icon: "spaceship".into(),
+            ..(&marker()).into()
+        };
+        let got = Marker::from(&odd);
+        assert_eq!((got.style.icon.name(), got.style.colour.name()), ("dot", "purple"));
+    }
+
+    /// Every version requires these: with another shape here, older peers couldn't join.
+    #[test]
+    fn the_first_payloads_keep_their_shape() {
+        let shapes = [
+            payload_schema::<Hello>(),
+            payload_schema::<RingInfo>(),
+            payload_schema::<Markers>(),
+            payload_schema::<MarkerEdit>(),
+        ];
+        let first = [
+            847965149774307607,
+            17590699834695732651,
+            8709192350564573176,
+            3684717046101113487,
+        ];
+        assert_eq!(shapes, first);
+    }
+
+    #[test]
+    fn the_belts_stretches_arrive_with_readable_names() {
+        let sent = Biomes {
+            biomes: vec![BiomeStretch {
+                biome: "minecraft:snowy_taiga".into(),
+                start: 16000,
+                len: 700,
+            }],
+        };
+        let got: Biomes = decode_payload(&encode_payload(&sent, 4096).unwrap()).unwrap();
+        let want = Stretch {
+            name: "Snowy Taiga".into(),
+            start: 16000,
+            len: 700,
+        };
+        assert_eq!(stretches(&got), vec![want]);
+        assert!(biomes_payload(None).biomes.is_empty());
     }
 }

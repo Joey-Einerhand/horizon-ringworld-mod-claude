@@ -2,6 +2,8 @@
 //! coloured faces, with stars behind it, the player's face on their spot, markers, and the button
 //! band along the bottom. Opened with the Atlas key (M) or the button on the inventory screen.
 
+use super::icons::{self, Look, Mesh, Pick, Style};
+use super::labels;
 use super::map;
 use super::view::{self, Camera, Ring};
 use super::{markers, net};
@@ -113,9 +115,10 @@ pub fn set_link_members(members: Vec<String>) {
     *LINKED.lock().unwrap() = members;
 }
 
-/// A marker being made: where it is and its name so far.
+/// A marker being made: where it is, and the icon and colour chosen so far.
 struct Ghost {
     pos: [i32; 3],
+    style: Style,
 }
 
 pub struct Screen {
@@ -159,6 +162,10 @@ pub struct Screen {
     camera: Option<Camera>,
     /// The ring's faces as last drawn, and what for.
     drawn: Option<(DrawKey, Vec<SceneTexturedQuad>)>,
+    /// The biome names with room on the band, and the view and biomes they are for.
+    names: Option<(([f32; 9], u64), Vec<labels::Label>)>,
+    /// Where the panel of icons and colours shows, while a marker is being made or edited.
+    picker: Option<[f32; 4]>,
 }
 
 impl Screen {
@@ -222,6 +229,8 @@ impl Screen {
             height,
             camera: None,
             drawn: None,
+            names: None,
+            picker: None,
         };
         let saved = *SAVED_VIEW.lock().unwrap();
         if saved.is_none() {
@@ -461,6 +470,15 @@ impl Client {
 
     pub fn mouse_pressed(&self, host: &dyn ClientHost, at: [f32; 2], button: i32, mods: u32) -> Flow {
         let out = self.with(host, |s| {
+            // The panel keeps every press on it, and the name field its focus.
+            if let Some(r) = s.picker.filter(|r| icons::inside(*r, at)) {
+                if button == 0
+                    && let Some(pick) = icons::pick_at(r, at)
+                {
+                    restyle(s, pick);
+                }
+                return Flow::Cancel;
+            }
             if button == 0 && !s.confirming && s.merge.is_none() && toggle_hit(s.width, s.height, at) {
                 return Flow::Cancel;
             }
@@ -630,7 +648,7 @@ impl Client {
             if s.selected.is_some() {
                 s.confirming = true;
             } else if let Some(pos) = player_block(host) {
-                s.ghost = Some(Ghost { pos });
+                s.ghost = Some(Ghost { pos, style: Style::default() });
                 set_name(host, s, "");
             }
         } else if id == s.confirm_yes {
@@ -683,8 +701,31 @@ fn name_changed(s: &mut Screen) {
     } else if !name.trim().is_empty()
         && let Some(ghost) = s.ghost.take()
     {
-        s.selected = Some(markers::client_place(ghost.pos, &name));
+        s.selected = Some(markers::client_place(ghost.pos, &name, ghost.style));
         s.layout();
+    }
+}
+
+/// The icon and colour of the marker being made or edited.
+fn style_of(s: &Screen) -> Option<Style> {
+    match (&s.ghost, s.selected) {
+        (Some(g), _) => Some(g.style),
+        (None, Some(id)) => markers::client_marker(id).map(|m| m.style),
+        _ => None,
+    }
+}
+
+/// An icon or a colour was chosen for the marker being made or edited.
+fn restyle(s: &mut Screen, pick: Pick) {
+    let Some(mut style) = style_of(s) else { return };
+    match pick {
+        Pick::Icon(icon) => style.icon = icon,
+        Pick::Colour(colour) => style.colour = colour,
+    }
+    if let Some(g) = s.ghost.as_mut() {
+        g.style = style;
+    } else if let Some(id) = s.selected {
+        markers::client_restyle(id, style);
     }
 }
 
@@ -693,11 +734,10 @@ fn click(host: &dyn ClientHost, s: &mut Screen, at: [f32; 2]) {
     let (Some(ring), Some(cam)) = (map::ring(), s.camera) else {
         return;
     };
-    // A placed marker under the pointer?
-    for m in markers::client_markers() {
+    // A placed marker under the pointer? The last drawn is on top.
+    for m in markers::client_markers().into_iter().rev() {
         if let Some(p) = marker_screen(&ring, &cam, s.spin, m.pos)
-            && (p[0] - at[0]).abs() < 6.0
-            && (p[1] - 6.0 - at[1]).abs() < 8.0
+            && icons::inside(icons::pin_box(p), at)
         {
             s.ghost = None;
             s.selected = Some(m.id);
@@ -715,7 +755,7 @@ fn click(host: &dyn ClientHost, s: &mut Screen, at: [f32; 2]) {
             pos[0] += k * c;
         }
         s.selected = None;
-        s.ghost = Some(Ghost { pos });
+        s.ghost = Some(Ghost { pos, style: Style::default() });
         set_name(host, s, "");
     } else {
         s.ghost = None;
@@ -789,27 +829,38 @@ fn facing(ring: &Ring, cam: &Camera, spin: f32, x: f32) -> bool {
 /// What the screen's corner checkboxes show.
 static SHOW_MARKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static SHOW_PLAYER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static SHOW_BIOMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// The two checkboxes in the band's right corner: their boxes and labels.
-fn toggle_rects(w: f32, h: f32) -> [([f32; 4], &'static str, &'static std::sync::atomic::AtomicBool); 2] {
-    let x = w - 80.0;
-    let y = h - BAND_H + 4.0;
+/// From one checkbox down to the next, and how wide one is with its label.
+const TOGGLE_H: f32 = 10.0;
+const TOGGLE_W: f32 = 58.0;
+
+/// The three checkboxes in the band's right corner: their boxes and labels.
+fn toggle_rects(w: f32, h: f32) -> [([f32; 4], &'static str, &'static std::sync::atomic::AtomicBool); 3] {
+    let x = w - 62.0;
+    let y = h - BAND_H + 2.0;
     [
-        ([x, y, 9.0, 9.0], "Markers", &SHOW_MARKERS),
-        ([x, y + 13.0, 9.0, 9.0], "Player", &SHOW_PLAYER),
+        ([x, y, 7.0, 7.0], "Markers", &SHOW_MARKERS),
+        ([x, y + TOGGLE_H, 7.0, 7.0], "Player", &SHOW_PLAYER),
+        ([x, y + 2.0 * TOGGLE_H, 7.0, 7.0], "Biomes", &SHOW_BIOMES),
     ]
+}
+
+/// Where a checkbox takes a click: its box and label.
+fn toggle_area(r: [f32; 4]) -> [f32; 4] {
+    [r[0] - 1.0, r[1] - 1.0, TOGGLE_W, TOGGLE_H]
 }
 
 fn draw_toggles(draw: &mut dyn DrawContext, w: f32, h: f32, mouse: [f32; 2]) {
     use std::sync::atomic::Ordering;
     for (r, label, flag) in toggle_rects(w, h) {
-        let hover = mouse[0] >= r[0] && mouse[0] < r[0] + 70.0 && mouse[1] >= r[1] && mouse[1] < r[1] + r[3];
+        let hover = icons::inside(toggle_area(r), mouse);
         draw.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], if hover { 0xFFFFFFFF } else { 0xFF404048 });
         draw.fill(r, 0xFF16161A);
         if flag.load(Ordering::Relaxed) {
             draw.fill([r[0] + 2.0, r[1] + 2.0, r[2] - 4.0, r[3] - 4.0], 0xFF7FE8A0);
         }
-        draw.text(label, [r[0] + 13.0, r[1] + 1.0], 0xFF202024, false);
+        draw.text(label, [r[0] + 11.0, r[1]], 0xFF202024, false);
     }
 }
 
@@ -817,7 +868,7 @@ fn draw_toggles(draw: &mut dyn DrawContext, w: f32, h: f32, mouse: [f32; 2]) {
 fn toggle_hit(w: f32, h: f32, at: [f32; 2]) -> bool {
     use std::sync::atomic::Ordering;
     for (r, _, flag) in toggle_rects(w, h) {
-        if at[0] >= r[0] - 1.0 && at[0] < r[0] + 70.0 && at[1] >= r[1] - 2.0 && at[1] < r[1] + r[3] + 2.0 {
+        if icons::inside(toggle_area(r), at) {
             flag.fetch_xor(true, Ordering::Relaxed);
             return true;
         }
@@ -875,7 +926,7 @@ impl Face {
     }
 }
 
-fn shade(argb: u32, f: f32) -> u32 {
+pub(super) fn shade(argb: u32, f: f32) -> u32 {
     let c = |s: u32| ((((argb >> s) & 0xFF) as f32 * f).clamp(0.0, 255.0) as u32) << s;
     (argb & 0xFF00_0000) | c(16) | c(8) | c(0)
 }
@@ -1214,24 +1265,6 @@ pub(crate) fn draw_stars(draw: &mut dyn DrawContext, cam: &Camera, w: f32, h: f3
     }
 }
 
-/// A map pin: a rounded head over a point, in `colour`, standing on `at`.
-fn draw_pin(draw: &mut dyn DrawContext, at: [f32; 2], colour: u32, ghost: bool) {
-    let alpha = if ghost { 0x9000_0000 } else { colour & 0xFF00_0000 };
-    let c = (colour & 0x00FF_FFFF) | alpha;
-    let edge = (shade(colour, 0.45) & 0x00FF_FFFF) | alpha;
-    let [x, y] = [at[0].floor(), at[1].floor()];
-    // Outline, one pixel out.
-    draw.quad([[x - 4.0, y - 8.0], [x + 4.0, y - 8.0], [x, y + 1.0], [x, y + 1.0]], edge);
-    draw.fill([x - 5.0, y - 13.0, 10.0, 7.0], edge);
-    draw.fill([x - 4.0, y - 15.0, 8.0, 2.0], edge);
-    // Body.
-    draw.quad([[x - 3.0, y - 7.0], [x + 3.0, y - 7.0], [x, y], [x, y]], c);
-    draw.fill([x - 4.0, y - 13.0, 8.0, 7.0], c);
-    draw.fill([x - 3.0, y - 14.0, 6.0, 1.0], c);
-    draw.fill([x - 3.0, y - 13.0, 2.0, 1.0], (0x00FF_FFFF) | (alpha & 0x8000_0000));
-    draw.fill([x - 1.0, y - 11.0, 2.0, 2.0], 0x00FF_FFFF | alpha);
-}
-
 fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen, mouse: [f32; 2]) {
     let (w, h) = (s.width, s.height);
     draw.fill([0.0, 0.0, w, h], 0xFF1B1B1B);
@@ -1258,84 +1291,152 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen
         s.drawn = Some((key, ring_quads(&ring, &cam, s.spin, &terrain, cell)));
     }
     draw_quads(draw, &cam, &s.drawn.as_ref().unwrap().1);
-    // The player first, so markers and their names stay readable over the pointer.
-    if SHOW_PLAYER.load(std::sync::atomic::Ordering::Relaxed) {
-        draw_player(host, draw, &ring, &cam, s.spin);
-    }
-    let show = SHOW_MARKERS.load(std::sync::atomic::Ordering::Relaxed);
+    let on = |flag: &std::sync::atomic::AtomicBool| flag.load(std::sync::atomic::Ordering::Relaxed);
+    let player = if on(&SHOW_PLAYER) { player_spot(host, &ring, &cam, s.spin) } else { None };
+    // Markers off the screen are left out, but for the one being edited.
+    let near = |p: [f32; 2]| p[0] > -120.0 && p[0] < w + 120.0 && p[1] > -20.0 && p[1] < h + 180.0;
     let shown: Vec<_> = markers::client_markers()
         .into_iter()
-        .filter(|_| show)
+        .filter(|_| on(&SHOW_MARKERS))
         .filter_map(|m| marker_screen(&ring, &cam, s.spin, m.pos).map(|p| (m, p)))
+        .filter(|(m, p)| near(*p) || s.selected == Some(m.id))
         .collect();
-    for (m, p) in &shown {
-        let chosen = s.selected == Some(m.id);
-        let front = facing(&ring, &cam, s.spin, m.pos[0] as f32 + 0.5);
-        let colour = if chosen { 0xFFFFD34A } else { 0xFFE05C9A };
-        draw_pin(draw, *p, if front { colour } else { (colour & 0x00FF_FFFF) | 0x8000_0000 }, false);
-    }
     // Labels nearest the bottom first; one that would cover another stands higher.
     let mut order: Vec<usize> = (0..shown.len()).collect();
     order.sort_by(|a, b| shown[*b].1[1].total_cmp(&shown[*a].1[1]));
     let mut taken: Vec<[f32; 4]> = Vec::new();
-    let mut placed: Vec<(usize, f32)> = Vec::new();
+    let mut placed: Vec<(usize, f32, Tag)> = Vec::new();
+    // The marker being made or edited: its spot on the screen and its block.
+    let mut editing: Option<([f32; 2], [i32; 3])> = None;
     for i in order {
         let (m, p) = &shown[i];
         if s.selected == Some(m.id) {
-            place_name_field(s, *p, m.pos, draw);
+            editing = Some((*p, m.pos));
             continue;
         }
         let w = 90.0f32;
         let mut lift = 0.0;
         loop {
-            let r = [p[0] - w / 2.0, p[1] - 38.0 - lift, w, 24.0];
-            let hit = taken.iter().any(|t| {
-                r[0] < t[0] + t[2] && t[0] < r[0] + r[2] && r[1] < t[1] + t[3] && t[1] < r[1] + r[3]
-            });
-            if !hit || lift > 120.0 {
+            let r = [p[0] - w / 2.0, p[1] - icons::PIN_H - 23.0 - lift, w, 24.0];
+            if !taken.iter().any(|t| icons::overlaps(r, *t)) || lift > 120.0 {
                 taken.push(r);
                 break;
             }
             lift += 25.0;
         }
-        placed.push((i, lift));
-    }
-    // Leader lines under every label, then the labels.
-    for (i, lift) in &placed {
-        let p = shown[*i].1;
-        if *lift > 0.0 {
-            draw.fill([p[0].floor(), p[1] - 16.0 - lift, 1.0, *lift], 0x90FFFFFF);
-        }
-    }
-    for (i, lift) in &placed {
-        let (m, p) = &shown[*i];
-        label(draw, [p[0], p[1] - lift], &m.name, m.pos);
+        placed.push((i, lift, Tag::new(draw, [p[0], p[1] - lift], &m.name, m.pos)));
     }
     if let Some(g) = &s.ghost {
-        let pos = g.pos;
-        if let Some(p) = marker_screen(&ring, &cam, s.spin, pos) {
-            draw_pin(draw, p, 0xFFFFFFFF, true);
-            place_name_field(s, p, pos, draw);
-        } else if let Some(f) = s.widgets.text_field_mut(s.name) {
-            f.rect = HIDDEN;
+        editing = marker_screen(&ring, &cam, s.spin, g.pos).map(|p| (p, g.pos));
+    }
+    let free = !s.confirming && s.merge.is_none();
+    let edit_box = editing.map(|(p, _)| [p[0] - 60.0, p[1] - icons::PIN_H - 28.0, 120.0, icons::PIN_H + 30.0]);
+    s.picker = edit_box.filter(|_| free).map(|r| icons::picker_rect(w, h - BAND_H, r));
+    if on(&SHOW_BIOMES) {
+        // Which names have room on the band only changes with the view: kept between frames, and
+        // fitted each frame between what moves.
+        let key = (key.view, labels::version());
+        if s.names.as_ref().is_none_or(|n| n.0 != key) {
+            let area = [0.0, 0.0, w, h - BAND_H];
+            let width = |t: &str| draw.text_width(t);
+            let names = labels::candidates(&ring, &cam, s.spin, area, &labels::stretches(), width);
+            s.names = Some((key, names));
         }
+        let names = &s.names.as_ref().unwrap().1;
+        if !names.is_empty() {
+            let mut taken: Vec<[f32; 4]> = shown.iter().map(|(_, p)| icons::pin_box(*p)).collect();
+            for (i, lift, tag) in &placed {
+                taken.push(tag.rect);
+                let p = shown[*i].1;
+                taken.push([p[0].floor(), p[1] - icons::PIN_H - 1.0 - lift, 1.0, *lift]);
+            }
+            taken.extend(edit_box);
+            taken.extend(s.picker);
+            taken.extend(player.map(player_box));
+            taken.extend(linked_line().map(|line| linked_box(draw, &line)));
+            for l in labels::place(names, &taken) {
+                draw.fill(l.rect, 0x90000000);
+                draw.text(&l.text, [l.rect[0] + labels::MARGIN, l.rect[1] + 2.0], 0xFFF0E0A8, false);
+            }
+        }
+    }
+    // The player before the markers, so markers and their names stay readable over the pointer.
+    if let Some(p) = player {
+        draw_player(host, draw, p);
+    }
+    let mut pins = Mesh::new();
+    for (m, p) in &shown {
+        let look = if s.selected == Some(m.id) {
+            Look::Chosen
+        } else if facing(&ring, &cam, s.spin, m.pos[0] as f32 + 0.5) {
+            Look::Placed
+        } else {
+            Look::Behind
+        };
+        icons::pin_mesh(&mut pins, *p, m.style, look);
+    }
+    draw.triangles(&pins);
+    // Leader lines under every label, then the labels.
+    for (i, lift, _) in &placed {
+        let p = shown[*i].1;
+        if *lift > 0.0 {
+            draw.fill([p[0].floor(), p[1] - icons::PIN_H - 1.0 - lift, 1.0, *lift], 0x90FFFFFF);
+        }
+    }
+    for (i, _, tag) in &placed {
+        tag.draw(draw, &shown[*i].0.name);
+    }
+    if let (Some(g), Some((p, _))) = (&s.ghost, editing) {
+        let mut pin = Mesh::new();
+        icons::pin_mesh(&mut pin, p, g.style, Look::Ghost);
+        draw.triangles(&pin);
+    }
+    if let Some((p, pos)) = editing {
+        place_name_field(s, p, pos, draw);
+    } else if let Some(f) = s.widgets.text_field_mut(s.name) {
+        f.rect = HIDDEN;
+    }
+    if let (Some(r), Some(style)) = (s.picker, style_of(s)) {
+        panel(draw, r);
+        let mut mesh = Mesh::new();
+        icons::picker_mesh(&mut mesh, r, style, mouse);
+        draw.triangles(&mesh);
     }
     draw_band(host, draw, s, mouse);
 }
 
-/// A placed marker's name over its coordinates, above the pin.
-fn label(draw: &mut dyn DrawContext, p: [f32; 2], name: &str, pos: [i32; 3]) {
-    let coords = format!("{} {} {}", pos[0], pos[1], pos[2]);
-    let cw = draw.text_width(&coords);
-    let nw = if name.is_empty() { 0.0 } else { draw.text_width(name) };
-    let y = p[1] - 16.0;
-    // A dark backdrop behind both lines.
-    let w = cw.max(nw) + 6.0;
-    let top = if name.is_empty() { y - 11.0 } else { y - 22.0 };
-    draw.fill([(p[0] - w / 2.0).floor(), top, w.ceil(), y - top + 1.0], 0x90000000);
-    draw.text(&coords, [p[0] - cw / 2.0, y - 9.0], 0xFFB8B8C0, false);
-    if !name.is_empty() {
-        draw.text(name, [p[0] - nw / 2.0, y - 20.0], 0xFFFFFFFF, false);
+/// A placed marker's name over its coordinates, above its pin: measured once, so biome names can
+/// keep clear of it before it is drawn.
+struct Tag {
+    rect: [f32; 4],
+    /// The middle of its lines.
+    x: f32,
+    coords: String,
+    coords_w: f32,
+    /// 0 for a marker without a name.
+    name_w: f32,
+}
+
+impl Tag {
+    /// The label over a pin standing on `p`.
+    fn new(draw: &dyn DrawContext, p: [f32; 2], name: &str, pos: [i32; 3]) -> Self {
+        let coords = format!("{} {} {}", pos[0], pos[1], pos[2]);
+        let coords_w = draw.text_width(&coords);
+        let name_w = if name.is_empty() { 0.0 } else { draw.text_width(name) };
+        let w = coords_w.max(name_w) + 6.0;
+        let h = if name.is_empty() { 12.0 } else { 23.0 };
+        let rect = [(p[0] - w / 2.0).floor(), p[1] - icons::PIN_H - h, w.ceil(), h];
+        Self { rect, x: p[0], coords, coords_w, name_w }
+    }
+
+    fn draw(&self, draw: &mut dyn DrawContext, name: &str) {
+        let bottom = self.rect[1] + self.rect[3];
+        // A dark backdrop behind both lines.
+        draw.fill(self.rect, 0x90000000);
+        draw.text(&self.coords, [self.x - self.coords_w / 2.0, bottom - 10.0], 0xFFB8B8C0, false);
+        if !name.is_empty() {
+            draw.text(name, [self.x - self.name_w / 2.0, bottom - 21.0], 0xFFFFFFFF, false);
+        }
     }
 }
 
@@ -1343,7 +1444,7 @@ fn label(draw: &mut dyn DrawContext, p: [f32; 2], name: &str, pos: [i32; 3]) {
 fn place_name_field(s: &mut Screen, p: [f32; 2], pos: [i32; 3], draw: &mut dyn DrawContext) {
     let coords = format!("{} {} {}", pos[0], pos[1], pos[2]);
     let cw = draw.text_width(&coords);
-    let y = p[1] - 16.0;
+    let y = p[1] - icons::PIN_H - 1.0;
     draw.fill([(p[0] - cw / 2.0 - 3.0).floor(), y - 11.0, (cw + 6.0).ceil(), 12.0], 0x90000000);
     draw.text(&coords, [p[0] - cw / 2.0, y - 9.0], 0xFFB8B8C0, false);
     if !s.confirming
@@ -1353,14 +1454,20 @@ fn place_name_field(s: &mut Screen, p: [f32; 2], pos: [i32; 3], draw: &mut dyn D
     }
 }
 
+/// The player's spot on the screen.
+fn player_spot(host: &dyn ClientHost, ring: &Ring, cam: &Camera, spin: f32) -> Option<[f32; 2]> {
+    let pos = player_pos(host)?;
+    let p = cam.project(ring.point(pos[0] as f32, pos[1] as f32, pos[2] as f32, spin));
+    Some([p[0].floor(), p[1].floor()])
+}
+
+/// What `draw_player` covers: the face in its frame, the V and the dot.
+fn player_box([px, py]: [f32; 2]) -> [f32; 4] {
+    [px - 8.0, py - 31.0, 16.0, 33.0]
+}
+
 /// The player's red dot on the band and their face over it, with a V pointing down at it.
-fn draw_player(host: &dyn ClientHost, draw: &mut dyn DrawContext, ring: &Ring, cam: &Camera, spin: f32) {
-    let Some(pos) = player_pos(host) else {
-        return;
-    };
-    let x = pos[0] as f32;
-    let p = cam.project(ring.point(x, pos[1] as f32, pos[2] as f32, spin));
-    let [px, py] = [p[0].floor(), p[1].floor()];
+fn draw_player(host: &dyn ClientHost, draw: &mut dyn DrawContext, [px, py]: [f32; 2]) {
     draw.fill([px - 1.0, py - 1.0, 3.0, 3.0], 0xFFE02020);
     // The pointer: a face in a frame, a V from it down to the dot.
     let (fw, fy) = (14.0, py - 30.0);
@@ -1397,18 +1504,26 @@ fn panel(draw: &mut dyn DrawContext, r: [f32; 4]) {
     draw.fill([r[0] + r[2] - 1.0, r[1], 1.0, r[3]], 0xFF28207F);
 }
 
+/// The line that says whom the atlas is linked with, when it is.
+fn linked_line() -> Option<String> {
+    let linked = LINKED.lock().unwrap();
+    (linked.len() > 1).then(|| format!("Atlas linked: {}", linked.join(", ")))
+}
+
+/// That line's backdrop: over the map's top left corner, clear of the buttons.
+fn linked_box(draw: &dyn DrawContext, line: &str) -> [f32; 4] {
+    [4.0, 4.0, draw.text_width(line) + 8.0, 13.0]
+}
+
 fn draw_band(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen, mouse: [f32; 2]) {
     let (w, h) = (s.width, s.height);
     draw.fill([0.0, h - BAND_H, w, BAND_H], 0x58DCDCE4);
     draw.fill([0.0, h - BAND_H, w, 1.0], 0x90FFFFFF);
     draw_toggles(draw, w, h, mouse);
     draw_lod(draw, w, h, mouse);
-    let linked = LINKED.lock().unwrap().clone();
-    if linked.len() > 1 {
-        // Over the map's top left corner, clear of the buttons.
-        let line = format!("Atlas linked: {}", linked.join(", "));
-        let tw = draw.text_width(&line);
-        draw.fill([4.0, 4.0, tw + 8.0, 13.0], 0x90000000);
+    if let Some(line) = linked_line() {
+        let r = linked_box(draw, &line);
+        draw.fill(r, 0x90000000);
         draw.text(&line, [8.0, 6.0], 0xFF7FE8E8, false);
     }
     if s.confirming {

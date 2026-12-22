@@ -1,6 +1,7 @@
 //! Markers: each player's own, kept on the server in their atlas (a player attachment) and sent
 //! to them; the client edits its copy at once and tells the server (`net`).
 
+use super::icons::Style;
 use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, Compound, Tag};
 use std::sync::Mutex;
 
@@ -12,6 +13,7 @@ pub struct Marker {
     pub pos: [i32; 3],
     /// Added by the game (a structure found), not placed by the player.
     pub auto: bool,
+    pub style: Style,
 }
 
 /// A player's atlas: their markers. The map itself is the whole ring, the same for everyone.
@@ -38,6 +40,8 @@ fn encode(atlas: &Atlas) -> Result<Compound, AttachmentError> {
                     ("y".into(), Tag::Int(m.pos[1])),
                     ("z".into(), Tag::Int(m.pos[2])),
                     ("auto".into(), Tag::Byte(i8::from(m.auto))),
+                    ("icon".into(), Tag::String(m.style.icon.name().into())),
+                    ("colour".into(), Tag::String(m.style.colour.name().into())),
                 ]
                 .into(),
             )
@@ -60,16 +64,19 @@ fn decode(data: &Compound) -> Result<Atlas, AttachmentError> {
             else {
                 continue;
             };
-            let name = match c.get(&"name".into()) {
-                Some(Tag::String(s)) => s.to_string_lossy(),
-                _ => String::new(),
+            let text = |k: &str| match c.get(&k.into()) {
+                Some(Tag::String(s)) => Some(s.to_string_lossy()),
+                _ => None,
             };
+            let name = text("name").unwrap_or_default();
             let auto = matches!(c.get(&"auto".into()), Some(Tag::Byte(1)));
             atlas.markers.push(Marker {
                 id: *id,
                 name,
                 pos: [x, y, z],
                 auto,
+                // Markers saved before they had a style get the default.
+                style: Style::parse(text("icon").as_deref(), text("colour").as_deref()),
             });
         }
     }
@@ -89,8 +96,10 @@ pub static ATLAS: AttachmentType<Atlas> = AttachmentType {
 /// A change to a player's markers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Edit {
-    /// Add it, or rename and move the one with its id.
+    /// Add it, or rename, move and restyle the one with its id.
     Put(Marker),
+    /// The same from a client that knows no styles: the one with its id keeps its own.
+    PutPlain(Marker),
     Remove(i64),
 }
 
@@ -98,6 +107,13 @@ impl Atlas {
     /// Apply `edit`; false when it changed nothing.
     pub fn apply(&mut self, edit: &Edit) -> bool {
         match edit {
+            Edit::PutPlain(m) => {
+                let mut m = m.clone();
+                if let Some(old) = self.markers.iter().find(|o| o.id == m.id) {
+                    m.style = old.style;
+                }
+                self.apply(&Edit::Put(m))
+            }
             Edit::Put(m) => {
                 let mut m = m.clone();
                 m.name = clean_name(&m.name);
@@ -176,27 +192,34 @@ fn new_id() -> i64 {
 }
 
 /// A new marker of the player's at `pos`; its id.
-pub fn client_place(pos: [i32; 3], name: &str) -> i64 {
+pub fn client_place(pos: [i32; 3], name: &str, style: Style) -> i64 {
     let id = new_id();
     client_edit(Edit::Put(Marker {
         id,
         name: clean_name(name),
         pos,
         auto: false,
+        style,
     }));
     id
 }
 
+pub fn client_marker(id: i64) -> Option<Marker> {
+    CLIENT.lock().unwrap().markers.iter().find(|m| m.id == id).cloned()
+}
+
 pub fn client_rename(id: i64, name: &str) {
-    let found = CLIENT
-        .lock()
-        .unwrap()
-        .markers
-        .iter()
-        .find(|m| m.id == id)
-        .cloned();
-    if let Some(mut m) = found {
+    if let Some(mut m) = client_marker(id) {
         m.name = clean_name(name);
+        client_edit(Edit::Put(m));
+    }
+}
+
+pub fn client_restyle(id: i64, style: Style) {
+    if let Some(mut m) = client_marker(id)
+        && m.style != style
+    {
+        m.style = style;
         client_edit(Edit::Put(m));
     }
 }
@@ -226,7 +249,53 @@ mod tests {
             name: name.into(),
             pos: [1, 2, 3],
             auto: id < 0,
+            style: Style::parse(Some("house"), Some("cyan")),
         }
+    }
+
+    #[test]
+    fn markers_saved_before_styles_load_unchanged_with_the_default() {
+        let old: Compound = [(
+            "markers".into(),
+            Tag::List(vec![Tag::Compound(
+                [
+                    ("id".into(), Tag::Long(7)),
+                    ("name".into(), Tag::String("Home".into())),
+                    ("x".into(), Tag::Int(-20000)),
+                    ("y".into(), Tag::Int(70)),
+                    ("z".into(), Tag::Int(-5)),
+                    ("auto".into(), Tag::Byte(0)),
+                ]
+                .into(),
+            )]),
+        )]
+        .into();
+        let want = Marker {
+            id: 7,
+            name: "Home".into(),
+            pos: [-20000, 70, -5],
+            auto: false,
+            style: Style::default(),
+        };
+        assert_eq!(decode(&old).unwrap().markers, vec![want]);
+    }
+
+    #[test]
+    fn an_edit_without_a_style_keeps_the_markers_own() {
+        let mut a = Atlas {
+            markers: vec![m(1, "A")],
+        };
+        let plain = |id, name: &str| {
+            Edit::PutPlain(Marker {
+                style: Style::default(),
+                ..m(id, name)
+            })
+        };
+        assert!(a.apply(&plain(1, "B")));
+        assert_eq!((a.markers[0].name.as_str(), a.markers[0].style), ("B", m(1, "").style));
+        assert!(!a.apply(&plain(1, "B")));
+        assert!(a.apply(&plain(2, "New")));
+        assert_eq!(a.markers[1].style, Style::default());
     }
 
     #[test]
