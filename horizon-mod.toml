@@ -10,9 +10,9 @@ side = "both"
 capabilities = ["registries"]
 
 [native]
-game = "26.3"
-horizon = "c121e7b271c9a72cd74a94f45558a189a11785ff"
-mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+game = "26.4.1"
+horizon = "0775370d08e7ba95715bb9f90453b9b7ce1705e8"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 # The ring's shape in the world generator: a ring world's Overworld final_density, bounded by the
 # mod's ringworld:ceiling and ringworld:floor density nodes (src/generator.rs), so chunk fill and far
@@ -64,7 +64,7 @@ id = "ring-far-terrain"
 target = "horizon_client::game::levels::Game<'_>::lod_source_in"
 # The whole body: it is two lines, and its `?` takes no RETURN injection.
 kind = "OVERWRITE"
-fingerprint = "74d2a2fe040fa2ba58dcbd6500073bd62fb2811e25ce84a64ab99481bf92781e"
+fingerprint = "b177c523b4da58f7c7c451d6ca216f19923f7a3362bc5a95073ff062ebf0d872"
 helper = "src/mixins/far_source.rs"
 bindings = [
     { name = "game", ty = "&Game<'_>", value = "&*self" },
@@ -78,7 +78,7 @@ bindings = [
 id = "ring-coordinate-map"
 target = "horizon_world::worldgen::coordinate_map::coordinate_map_for"
 kind = "OVERWRITE"
-fingerprint = "4870b5d9b41db3732d114200c3fcfdcb129f95323feb62b1356ffa2d6ca6efd8"
+fingerprint = "7d1f841f67d72680a61a3f8a468cd2ac8e9d7d7037d26a7dab7ca3b6caa8e135"
 helper = "src/mixins/coordinate_map.rs"
 bindings = [
     { name = "dimension", ty = "&str", value = "dimension" },
@@ -92,7 +92,7 @@ bindings = [
 id = "ring-world-warp-shape"
 target = "horizon_client::game::Game<'_>::world_warp_shape"
 kind = "OVERWRITE"
-fingerprint = "d1133c942dbd397866d8ccc78245599d1c88e087950c9350abb29ce789bd64f7"
+fingerprint = "00746e12a1ac2fcd1f7ec7bb4d3eebc05fe0426ac2083df7d0883fa726a73288"
 helper = "src/mixins/world_warp_shape.rs"
 bindings = []
 
@@ -100,25 +100,36 @@ bindings = []
 id = "ring-world-warp"
 target = "horizon_client::game::Game<'_>::frame_world_warp"
 kind = "OVERWRITE"
-fingerprint = "3b0e161fc56e193831f385091a5db4eb841f7e7c17ca52b1712a3788cca3f3ad"
+fingerprint = "e6a7c54af570dbdbfa5414c591c7a765e56851c1d957c204beec2f0acc99abfd"
 helper = "src/mixins/world_warp.rs"
 bindings = [
     { name = "game", ty = "&Game<'_>", value = "&*self" },
     { name = "camera", ty = "glam::DVec3", value = "camera" },
 ]
 
-# The loop walked: a ring world's Overworld is a periodic level of the circumference, stored once
-# at 0 <= X < C. Crossing the seam is crossing a chunk border: no teleport. Players, mobs, items,
-# water and redstone go on into the same chunks, and each player is sent the copy nearest them.
+# The loop walked: a ring world's Overworld is stored once, at 0 <= X < C, and every other X names the
+# same chunks (the game's chunk alias). Crossing the seam is crossing a chunk border: no teleport.
 [[native.mixin]]
-id = "ring-period"
-target = "horizon_client::game::periodic::level_period_x"
+id = "ring-chunk-alias"
+target = "horizon_client::game::chunk_alias::level_chunk_alias_for"
 kind = "OVERWRITE"
-fingerprint = "e47e5f9260803c58295081486c370286a2999c6362fb7bc0b8317bbe3c20a6db"
-helper = "src/mixins/period.rs"
+fingerprint = "8f4165f7a12909ee931639388567a6ac052b480f979d5b577dada3f9920c4f9e"
+helper = "src/mixins/chunk_alias.rs"
 bindings = [
     { name = "dimension", ty = "&str", value = "dimension" },
     { name = "seed", ty = "i64", value = "seed" },
+]
+
+# Each player's view of it: every place a packet names is moved by whole laps to the copy nearest them
+# (src/ring/view.rs).
+[[native.mixin]]
+id = "ring-player-view"
+target = "horizon_client_lib::lan::clientbound_rewriter::clientbound_rewriter_for"
+kind = "OVERWRITE"
+fingerprint = "3d02ec48992030fbc6f3438d73f7d269780e5195637af8c5a8c631f9bbd38a92"
+helper = "src/mixins/clientbound_rewriter.rs"
+bindings = [
+    { name = "uuid", ty = "u128", value = "uuid" },
 ]
 
 # The ring's shape in every new chunk before anyone sees it: the generator lays the void outside the
@@ -130,7 +141,7 @@ bindings = [
 id = "ring-chunk-shaper"
 target = "horizon_world::worldgen::chunk_shaper::chunk_shaper_for"
 kind = "OVERWRITE"
-fingerprint = "4861ee2a3b63055d303a8fafe1051a2f2ca041aa9d5e43c5c367c304d38967a1"
+fingerprint = "d7bab112e86dd35a7ae2592652d78d8adee4f07791892b303d03c169a4c9b32d"
 helper = "src/mixins/chunk_shaper.rs"
 bindings = [
     { name = "dimension", ty = "&str", value = "dimension" },

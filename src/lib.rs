@@ -165,6 +165,7 @@ impl Hooks for Mod {
 
     fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut ServerStoppedEvent) {
         state::clear_world();
+        ring::view::clear();
         atlas::server::clear();
     }
 
@@ -320,6 +321,7 @@ impl Hooks for Mod {
         let state::World::Ring(ring) = state::world() else {
             return;
         };
+        keep_to_players_laps(host, ring.circumference);
         let now = state::tick();
         let reclears = state::due_reclears(now);
         let chunks = state::take_chunks(URGENT_CHUNKS_PER_TICK, CHUNKS_PER_TICK);
@@ -582,6 +584,36 @@ fn create_world_settings(host: &mut dyn ServerHost) -> state::World {
     match made {
         Ok(ring) => state::World::Ring(ring),
         Err(error) => state::World::Failed(error.to_string()),
+    }
+}
+
+/// Tells each player's connection where they stand on the ring, and moves every mob, item and vehicle
+/// over half a lap from all of them to the nearest player's lap (`ring::view`), with what it is tied
+/// to: the level is stored once, so there it is in the same chunk as before.
+fn keep_to_players_laps(host: &mut dyn ServerHost, circumference: i32) {
+    let Some(level) = host.level(OVERWORLD) else {
+        return;
+    };
+    let mut players = Vec::new();
+    for player in level.online_players(host).unwrap_or_default() {
+        let entity = player.entity();
+        if let (Some([x, ..]), Some(uuid)) = (entity.position(host), entity.uuid(host)) {
+            ring::view::moved(uuid, x.floor() as i32);
+            players.push(x);
+        }
+    }
+    if players.is_empty() {
+        return;
+    }
+    for entity in level.all_entities(host).unwrap_or_default() {
+        let Some([x, ..]) = entity.position(host) else {
+            continue;
+        };
+        let shift = ring::view::lap_of_players(x, &players, circumference);
+        // Refused for players and for riders, who go with what they ride.
+        if shift != 0 {
+            entity.move_by(host, [shift, 0, 0]);
+        }
     }
 }
 

@@ -1,11 +1,12 @@
 //! The ring itself, apart from the game: its measures (`layout`), where its terrain noise reads
 //! (`noise_map`), its walls (`wall`), the config file (`config`) and the properties text its files
-//! are written in (`properties`). Nothing here touches the game, so all of it is unit tested.
+//! are written in (`properties`), and which lap of it each player sees (`view`). Nothing here touches the game, so all of it is unit tested.
 
 pub mod config;
 pub mod layout;
 pub mod noise_map;
 pub mod properties;
+pub mod view;
 pub mod wall;
 
 pub use layout::Ring;
