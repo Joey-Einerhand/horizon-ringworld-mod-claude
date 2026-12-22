@@ -17,22 +17,22 @@ use mod_api::serde_json;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// java.util.Random, from its published specification.
-struct JavaRandom(i64);
+pub(crate) struct JavaRandom(i64);
 
 impl JavaRandom {
     const MULTIPLIER: i64 = 0x5_DEEC_E66D;
     const MASK: i64 = (1 << 48) - 1;
 
-    fn new(seed: i64) -> Self {
+    pub(crate) fn new(seed: i64) -> Self {
         Self((seed ^ Self::MULTIPLIER) & Self::MASK)
     }
 
-    fn next(&mut self, bits: u32) -> i32 {
+    pub(crate) fn next(&mut self, bits: u32) -> i32 {
         self.0 = (self.0.wrapping_mul(Self::MULTIPLIER).wrapping_add(0xB)) & Self::MASK;
         (self.0 >> (48 - bits)) as i32
     }
 
-    fn next_int(&mut self, bound: i32) -> i32 {
+    pub(crate) fn next_int(&mut self, bound: i32) -> i32 {
         if bound & -bound == bound {
             return ((bound as i64 * self.next(31) as i64) >> 31) as i32;
         }

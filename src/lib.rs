@@ -15,6 +15,7 @@ use mod_api::{
     RegisterConfigsEvent, Registrar, RegistrationContext, RunModCommandEvent, ServerHost,
     ServerStartedEvent, ServerStoppedEvent, ServerTickEvent, ServerTickPhase, StateConstraint,
     StatePredicate, Tag, Text, PresetEditor, RegisterPresetEditorsEvent,
+    CommandArgumentValue, ServerStoppingEvent, WorldSavedEvent,
 };
 
 pub mod advancements;
@@ -26,6 +27,7 @@ pub mod planner;
 pub mod preset;
 pub mod ring;
 mod state;
+pub mod structures;
 pub mod warp;
 
 use ring::{Ring, RingError, wall::Walls};
@@ -164,6 +166,15 @@ impl Hooks for Mod {
         }
     }
 
+    /// The structure index is saved with the world, and once more as it closes.
+    fn world_saved(&self, host: &mut dyn ServerHost, _: &mut WorldSavedEvent) {
+        structures::save(host);
+    }
+
+    fn server_stopping(&self, host: &mut dyn ServerHost, _: &mut ServerStoppingEvent) {
+        structures::save(host);
+    }
+
     fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut ServerStoppedEvent) {
         state::clear_world();
         ring::view::clear();
@@ -294,6 +305,9 @@ impl Hooks for Mod {
         if event.new {
             bump(&NEW_OVERWORLD_CHUNKS, 1);
         }
+        if matches!(state::world(), state::World::Ring(_) | state::World::Undecided) {
+            structures::chunk_loaded(event.chunk);
+        }
         let wanted = match state::world() {
             // Any chunk of a ring that has no shape yet: new, or saved before its pass ran.
             state::World::Ring(_) => !SHAPED
@@ -323,6 +337,7 @@ impl Hooks for Mod {
             return;
         };
         keep_to_players_laps(host, ring.circumference);
+        structures::tick(host, &ring);
         let now = state::tick();
         if now % advancements::CHECK_TICKS == 0 {
             advancements::check(host, ring);
@@ -387,6 +402,11 @@ impl Hooks for Mod {
         event.commands.push(Command::new("ringworld info"));
         event.commands.push(Command::new("ringworld biomes"));
         event.commands.push(Command::new("ringworld structures"));
+        // It has the game look for starts, as /locate does, so it takes the same level.
+        event.commands.push(Command::op(
+            "ringworld structures nearest <structure:resource:minecraft:worldgen/structure>",
+            2,
+        ));
         event.commands.push(Command::op("ringworld debug", 2));
     }
 
@@ -404,9 +424,20 @@ impl Hooks for Mod {
                 Flow::Cancel
             }
             ["ringworld", "structures"] => {
-                for line in structure_lines() {
+                for line in structures::list_lines(command_position(host, event)) {
                     let _ = host.commands().feedback(Text::literal(line));
                 }
+                Flow::Cancel
+            }
+            ["ringworld", "structures", "nearest"] => {
+                let line = match (state::world(), event.command.argument("structure")) {
+                    (state::World::Ring(ring), Some(CommandArgumentValue::Id(id))) => {
+                        let pos = command_position(host, event);
+                        structures::nearest_line(host, &ring, &id.to_string(), pos)
+                    }
+                    _ => "This world is not a ring.".to_owned(),
+                };
+                let _ = host.commands().feedback(Text::literal(line));
                 Flow::Cancel
             }
             ["ringworld", "biomes"] => {
@@ -519,26 +550,13 @@ fn spawn_on_surface(host: &mut dyn ServerHost) {
     }
 }
 
-/// `/ringworld structures`: the planned starts (one per always-structure) and those with nowhere to stand.
-fn structure_lines() -> Vec<String> {
-    let Some(plan) = planner::current() else {
-        return vec!["No structure plan in this world.".to_owned()];
-    };
-    let mut lines = vec![format!("{} planned structure starts (vanilla's own come on top):", plan.planned.len())];
-    for p in &plan.planned {
-        lines.push(format!(
-            "  {} at x {} z {} ({})",
-            create::options::pretty(&p.structure),
-            p.chunk[0] * 16 + 8,
-            p.chunk[1] * 16 + 8,
-            create::options::pretty(&p.biome)
-        ));
+/// Where a command counts distances from: where it runs, or the ring's X 0 from another dimension.
+fn command_position(host: &dyn ServerHost, event: &RunModCommandEvent<'_>) -> [f64; 3] {
+    if host.level(OVERWORLD).map(|level| level.dimension()) == Some(event.command.dimension) {
+        event.command.position
+    } else {
+        [0.0, 64.0, 0.0]
     }
-    if !plan.homeless.is_empty() {
-        let names: Vec<String> = plan.homeless.iter().map(|s| create::options::pretty(s)).collect();
-        lines.push(format!("Nowhere to stand: {}", names.join(", ")));
-    }
-    lines
 }
 
 /// `/ringworld biomes`: the belt round the ring and whether each guaranteed biome is really there.

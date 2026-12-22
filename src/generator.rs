@@ -722,6 +722,7 @@ pub fn ring_belt(
     }
     let result = (|| -> Result<Vec<(String, String, String)>, String> {
         crate::planner::set_current(None);
+        crate::structures::set_sets(None);
         let Some(settings) = world_ring(world_root)? else {
             crate::belt::set_current(None);
             return Ok(Vec::new());
@@ -740,6 +741,8 @@ pub fn ring_belt(
             plan.homeless.len()
         ));
         crate::planner::set_current(Some(plan));
+        let sets = built.sets.values().map(String::as_str);
+        crate::structures::set_sets(Some(crate::structures::Sets::parse(seed, sets)));
         crate::belt::set_current(Some((built.belt, built.used)));
         Ok(built.out)
     })();
@@ -759,6 +762,8 @@ pub struct BeltEntries {
     pub left_out: usize,
     /// The structure plan, when `structures` was asked for.
     pub plan: Option<crate::planner::Plan>,
+    /// Every structure set as the ring generates with it, by id; none without `structures`.
+    pub sets: BTreeMap<String, String>,
 }
 
 /// The ring's climate, depth and terrain overrides for `settings` and `opts` and, with `structures`,
@@ -823,7 +828,7 @@ pub fn belt_entries(
         }
         if !structures {
             let used = used.to_vec();
-            return Ok(BeltEntries { out, belt, left_out: table.len() - used.len(), used, plan: None });
+            return Ok(BeltEntries { out, belt, left_out: table.len() - used.len(), used, plan: None, sets: BTreeMap::new() });
         }
         // Structures: a planned start for every always-structure, never-structures out of their sets.
         let structure_biomes = crate::create::catalog::read_structures(resources);
@@ -844,13 +849,15 @@ pub fn belt_entries(
         for (id, json) in pack_sets {
             sets.insert(id.clone(), json.clone());
         }
-        for (id, json) in &sets {
+        for (id, json) in &mut sets {
             if let Some(filtered) = crate::planner::filter_set(json, &opts) {
-                out.push(("structure_sets".to_owned(), id.clone(), filtered));
+                out.push(("structure_sets".to_owned(), id.clone(), filtered.clone()));
+                *json = filtered;
             }
         }
+        sets.extend(plan.planned.iter().map(|p| (p.set_id(), p.set_json().to_string())));
         let used = used.to_vec();
-        Ok(BeltEntries { out, belt, left_out: table.len() - used.len(), used, plan: Some(plan) })
+        Ok(BeltEntries { out, belt, left_out: table.len() - used.len(), used, plan: Some(plan), sets })
     }
 }
 

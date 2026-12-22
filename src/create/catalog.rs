@@ -34,7 +34,7 @@ const NOT_OVERWORLD_BIOMES: [&str; 11] = [
 ];
 
 /// Structures of the Nether and the End.
-const NOT_OVERWORLD_STRUCTURES: [&str; 5] = [
+pub(crate) const NOT_OVERWORLD_STRUCTURES: [&str; 5] = [
     "minecraft:bastion_remnant",
     "minecraft:end_city",
     "minecraft:fortress",

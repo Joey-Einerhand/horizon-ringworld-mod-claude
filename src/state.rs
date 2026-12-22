@@ -60,6 +60,7 @@ pub fn set_world(world: World) {
 pub fn clear_world() {
     set_world(World::Unknown);
     clear_chunks();
+    crate::structures::clear();
     debug::reset();
 }
 
@@ -133,6 +134,7 @@ pub fn clear_chunks() {
     PENDING_CHUNKS.lock().unwrap().clear();
     URGENT_CHUNKS.lock().unwrap().clear();
     RECLEAR.lock().unwrap().clear();
+    crate::structures::clear_arrived();
     *TICK.lock().unwrap() = 0;
     set_spawn_to_surface(false);
 }
