@@ -1,0 +1,20 @@
+{
+  "parent": "ringworld:beyond_the_wall",
+  "display": {
+    "icon": {
+      "id": "minecraft:ender_pearl"
+    },
+    "title": {
+      "translate": "advancements.ringworld.and_even_further_beyond.title"
+    },
+    "description": {
+      "translate": "advancements.ringworld.and_even_further_beyond.description"
+    },
+    "frame": "goal"
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

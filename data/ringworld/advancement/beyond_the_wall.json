@@ -1,0 +1,19 @@
+{
+  "parent": "ringworld:on_the_wall",
+  "display": {
+    "icon": {
+      "id": "minecraft:elytra"
+    },
+    "title": {
+      "translate": "advancements.ringworld.beyond_the_wall.title"
+    },
+    "description": {
+      "translate": "advancements.ringworld.beyond_the_wall.description"
+    }
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

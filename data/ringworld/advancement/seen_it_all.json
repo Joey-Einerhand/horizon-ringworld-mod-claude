@@ -1,0 +1,161 @@
+{
+  "parent": "ringworld:full_circle",
+  "display": {
+    "icon": {
+      "id": "minecraft:spyglass"
+    },
+    "title": {
+      "translate": "advancements.ringworld.seen_it_all.title"
+    },
+    "description": {
+      "translate": "advancements.ringworld.seen_it_all.description"
+    },
+    "frame": "challenge"
+  },
+  "criteria": {
+    "minecraft:abandoned_camp_bamboo_jungle": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_birch_forest": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_cherry_grove": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_dappled_forest": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_flower_forest": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_forest": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_meadow": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_old_growth_birch_forest": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_old_growth_pine_taiga": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_old_growth_spruce_taiga": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_pale_garden": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_savanna": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_snowy_taiga": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_sparse_jungle": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_swamp": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_taiga": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_windswept_forest": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:abandoned_camp_wooded_badlands": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:ancient_city": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:buried_treasure": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:desert_pyramid": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:igloo": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:jungle_pyramid": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:mansion": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:mineshaft": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:mineshaft_mesa": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:monument": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:ocean_ruin_cold": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:ocean_ruin_warm": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:pillager_outpost": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:ruined_portal": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:ruined_portal_desert": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:ruined_portal_jungle": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:ruined_portal_mountain": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:ruined_portal_ocean": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:ruined_portal_swamp": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:shipwreck": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:shipwreck_beached": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:stronghold": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:swamp_hut": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:trail_ruins": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:trial_chambers": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:village_desert": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:village_plains": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:village_savanna": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:village_snowy": {
+      "trigger": "minecraft:impossible"
+    },
+    "minecraft:village_taiga": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "rewards": {
+    "experience": 100
+  }
+}

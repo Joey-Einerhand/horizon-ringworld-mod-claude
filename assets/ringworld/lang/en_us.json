@@ -3,5 +3,20 @@
   "key.ringworld.atlas": "Open Atlas",
   "item.ringworld.atlas_records": "Atlas Records",
   "item.ringworld.atlas_link": "Atlas Link",
-  "generator.ringworld.ringworld": "Ringworld"
+  "generator.ringworld.ringworld": "Ringworld",
+  "itemGroup.ringworld.ringworld": "Ringworld",
+  "advancements.ringworld.root.title": "Ringworld",
+  "advancements.ringworld.root.description": "Enter a world that closes on itself",
+  "advancements.ringworld.on_the_wall.title": "On the Wall",
+  "advancements.ringworld.on_the_wall.description": "Stand on top of a rim wall",
+  "advancements.ringworld.beyond_the_wall.title": "Beyond the Wall",
+  "advancements.ringworld.beyond_the_wall.description": "Stand outside the ring",
+  "advancements.ringworld.and_even_further_beyond.title": "And Even Further Beyond",
+  "advancements.ringworld.and_even_further_beyond.description": "Stand 150 blocks outside a rim wall",
+  "advancements.ringworld.cartographer.title": "Cartographer",
+  "advancements.ringworld.cartographer.description": "Place your first marker in the Atlas",
+  "advancements.ringworld.full_circle.title": "Full Circle",
+  "advancements.ringworld.full_circle.description": "Walk or ride one whole lap of the ring",
+  "advancements.ringworld.seen_it_all.title": "Seen It All",
+  "advancements.ringworld.seen_it_all.description": "Come near every kind of structure your ring was made to hold"
 }

@@ -1,0 +1,19 @@
+{
+  "parent": "ringworld:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:deepslate_bricks"
+    },
+    "title": {
+      "translate": "advancements.ringworld.on_the_wall.title"
+    },
+    "description": {
+      "translate": "advancements.ringworld.on_the_wall.description"
+    }
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "parent": "ringworld:root",
+  "display": {
+    "icon": {
+      "id": "ringworld:atlas_records"
+    },
+    "title": {
+      "translate": "advancements.ringworld.cartographer.title"
+    },
+    "description": {
+      "translate": "advancements.ringworld.cartographer.description"
+    }
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

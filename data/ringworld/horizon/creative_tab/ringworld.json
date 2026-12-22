@@ -1,0 +1,8 @@
+{
+  "title": "itemGroup.ringworld.ringworld",
+  "icon": "ringworld:atlas_records",
+  "items": [
+    "ringworld:atlas_records",
+    "ringworld:atlas_link"
+  ]
+}

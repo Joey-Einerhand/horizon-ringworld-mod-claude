@@ -1,0 +1,20 @@
+{
+  "parent": "ringworld:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:leather_boots"
+    },
+    "title": {
+      "translate": "advancements.ringworld.full_circle.title"
+    },
+    "description": {
+      "translate": "advancements.ringworld.full_circle.description"
+    },
+    "frame": "goal"
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

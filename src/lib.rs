@@ -17,6 +17,7 @@ use mod_api::{
     StatePredicate, Tag, Text, PresetEditor, RegisterPresetEditorsEvent,
 };
 
+pub mod advancements;
 pub mod atlas;
 pub mod belt;
 pub mod create;
@@ -320,6 +321,9 @@ impl Hooks for Mod {
             return;
         };
         let now = state::tick();
+        if now % advancements::CHECK_TICKS == 0 {
+            advancements::check(host, ring);
+        }
         let reclears = state::due_reclears(now);
         let chunks = state::take_chunks(URGENT_CHUNKS_PER_TICK, CHUNKS_PER_TICK);
         if chunks.is_empty() && reclears.is_empty() {
