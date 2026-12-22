@@ -84,13 +84,19 @@ pub fn default_biome(id: &str) -> Tri {
 }
 
 /// A structure's default: always, except villages: only the plains village.
-pub fn default_structure(id: &str) -> Tri {
+fn default_structure(id: &str) -> Tri {
     let path = id.rsplit(':').next().unwrap_or(id);
     if path.starts_with("village_") && path != "village_plains" {
         Tri::Never
     } else {
         Tri::Always
     }
+}
+
+/// The one biome an abandoned camp stands in, which its id names (`abandoned_camp_taiga`).
+fn camp_biome(id: &str) -> Option<String> {
+    let (space, path) = id.split_once(':')?;
+    path.strip_prefix("abandoned_camp_").map(|biome| format!("{space}:{biome}"))
 }
 
 /// The preset editor's screen id.
@@ -223,11 +229,20 @@ impl RingOptions {
     }
 
     pub fn structure(&self, id: &str) -> Tri {
-        self.structures.get(id).copied().unwrap_or_else(|| default_structure(id))
+        self.structures.get(id).copied().unwrap_or_else(|| self.default_structure(id))
+    }
+
+    /// A structure's setting while its own box is untouched: an abandoned camp stands in one biome
+    /// only, so it follows that biome's box, and turning Taiga on brings its camp too.
+    pub fn default_structure(&self, id: &str) -> Tri {
+        match camp_biome(id) {
+            Some(biome) => self.effective_biome(&biome),
+            None => default_structure(id),
+        }
     }
 
     pub fn set_structure(&mut self, id: &str, t: Tri) {
-        if t == default_structure(id) {
+        if t == self.default_structure(id) {
             self.structures.remove(id);
         } else {
             self.structures.insert(id.to_owned(), t);
@@ -409,6 +424,22 @@ mod tests {
             assert_eq!(back.biome(id), Tri::Always, "{id}");
         }
         assert_eq!(back.biome("minecraft:jungle"), Tri::Never);
+    }
+
+    #[test]
+    fn an_untouched_camp_follows_its_biome() {
+        let (camp, biome) = ("minecraft:abandoned_camp_taiga", "minecraft:taiga");
+        let mut o = RingOptions::default();
+        assert_eq!(o.structure(camp), Tri::Never);
+        assert_eq!(o.structure("minecraft:abandoned_camp_forest"), Tri::Always);
+        o.set_biome(biome, Tri::Always);
+        assert_eq!(o.structure(camp), Tri::Always);
+        assert_eq!(RingOptions::decode(&o.encode()), o);
+        // Its own box, once set, wins.
+        o.set_structure(camp, Tri::Never);
+        assert_eq!(RingOptions::decode(&o.encode()).structure(camp), Tri::Never);
+        // A world saved before the trim keeps its camps.
+        assert_eq!(RingOptions::decode("size=default\n").structure(camp), Tri::Always);
     }
 
     #[test]
