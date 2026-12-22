@@ -207,7 +207,7 @@ mod tests {
         layout::{CIRCUMFERENCE_RANGE, max_width_for},
         wall::Walls,
     };
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
     fn hull(circumference: i32, width: i32) -> Hull {
         Hull::new(Ring::new(circumference, width, 213, 42).unwrap())
@@ -273,24 +273,25 @@ mod tests {
             // Four frames of the air under the plates, lit as the game does it: 15 at a lamp, one
             // less each block, and never through a rib.
             let mut light = BTreeMap::new();
-            let mut edge = Vec::new();
+            let mut edge = VecDeque::new();
             for x in -60..150 {
                 for z in lo..=hi {
                     let (under, plate) = (h.block(x, -64, z).unwrap(), h.block(x, -63, z).unwrap());
                     if under == LAMP {
-                        edge.push((x, z, 15));
+                        edge.push_front((x, z, 15));
                     } else if under == AIR && plate == LAMP {
-                        edge.push((x, z, 14));
+                        edge.push_back((x, z, 14));
                         light.insert((x, z), 14);
                     }
                 }
             }
-            while let Some((x, z, level)) = edge.pop() {
+            // Brightest first, so each spot is lit once.
+            while let Some((x, z, level)) = edge.pop_front() {
                 for at in [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)] {
                     let inside = (-60..150).contains(&at.0) && (lo..=hi).contains(&at.1);
                     if inside && h.block(at.0, -64, at.1) == Some(AIR) && light.get(&at).is_none_or(|&l| l < level - 1) {
                         light.insert(at, level - 1);
-                        edge.push((at.0, at.1, level - 1));
+                        edge.push_back((at.0, at.1, level - 1));
                     }
                 }
             }
