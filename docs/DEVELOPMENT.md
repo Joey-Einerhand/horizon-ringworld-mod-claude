@@ -10,7 +10,7 @@ session's context is lost. Checked against the disk on 2026-12-23.
 | This mod | `D:\Code\GitAndGithub\Horizon-Ringworld` (git, AGPL-3.0); remote `origin` = Joey-Einerhand/horizon-ringworld-mod-claude (private), branch `main` |
 | Engine checkout | `E:\horizon`, branch `ringworld/dev3` = main `0775370` plus our crop fix (`a1b8c3e`, since merged upstream as `8d70f20807d`). Its built tools are in `target\fast\` (`horizon-ctl.exe`), its game data in `.local\horizon-client\26.4.1` |
 | Reference checkout, port ledger | `D:\Code\GitAndGithub\horizon` (origin = horizon-rust/horizon, fork = Joey-Einerhand/horizon over HTTPS); its `.local` is Minecraft 26.3's |
-| Build folder | `E:\horizon-builds`: `prebuilt-0775370` (the SDK the mod links against), `prebuilt-root` (its target dir), `mc-26.4.1` (Minecraft's files), `mod-src` (what `tools/build.sh` exports), `mod-test` (the unit tests' target dir), `mainshots` (screenshots), `server` (test servers), `pr-logs`, `pr-media` |
+| Build folder | `E:\horizon-builds`: `prebuilt-0775370` (the SDK the mod links against), `prebuilt-root` (its target dir), `mc-26.4.1` (Minecraft's files), `mod-src` (what `tools/build.sh` exports), `mod-test` (the unit tests' target dir), `mod-test-src` (what they test), `mainshots` (screenshots), `server` (test servers), `pr-logs`, `pr-media` |
 | Older prebuilt games | `E:\horizon-builds\prebuilt-87c2178` (the `ringworld-dev` instance's) and `prebuilt-a1b8c3e` |
 | Horizon in WSL (PR checks) | distro `horizon-build` (Ubuntu 22.04) at `E:\WSL\horizon-build`, disk capped at 250 GB; `~/horizon`, Python 3.12 at `~/bin/python3` (uv), Rust in `~/.cargo` |
 | Launcher | `%LOCALAPPDATA%\Programs\Horizon Launcher\horizon-launcher.exe` (not on PATH), 0.2.111 or newer |
@@ -24,17 +24,23 @@ D: is a slow SMR hard drive; E: is NVMe. `E:\horizon-builds`, `E:\horizon`, `~\.
 
 - Native mod (`[native]` in `horizon-mod.toml`), pinned to an exact Horizon commit. The version players can use must be a
   nightly or release; `0775370` is main on 2026-12-22, which only this PC has as a developer build.
-- **Unit tests:** `bash tools/test.sh` (~15 s, 6 jobs; `JOBS=` changes it). It points `horizon-mod-api` at `E:/horizon` and
-  puts the Cargo files back. With the game's own biome table it also runs the `the_games_…` tests. Pure modules
+- **Unit tests:** `bash tools/test.sh [mod folder] [test]` (~15 s, 6 jobs; `JOBS=` changes it). It tests a copy in
+  `E:\horizon-builds\mod-test-src`, with `horizon-mod-api` pointed at `E:/horizon`. With the game's own biome table it also runs the `the_games_…` tests. Pure modules
   (geometry, settings, planner, noise mapping) must stay testable without the game.
 - **Build:** commit, then `bash tools/build.sh` (~70 s): it builds the committed HEAD into `ringworld-main` and prints the
-  version's name. The detail is in `%APPDATA%\horizon-launcher\native\build.log`. Give it several mod folders to build a
-  companion mod along. `tools/dev-build.ps1` is the older script for `ringworld-dev`; don't use it for this pin.
+  version's name. The detail is in `%APPDATA%\horizon-launcher\native\build.log`. Several mods go together: `bash tools/build.sh "$PWD" <companion folder>…`,
+  each from its own committed HEAD. `tools/dev-build.ps1` is the older script for `ringworld-dev`; don't use it for this pin.
 - **Play for a test:** `bash tools/play.sh native-0775370-<hash> [--world NAME]`, always **by name** (without `--version` the
   launcher started the base without the mod), then drive it with `E:\horizon\target\fast\horizon-ctl.exe` (`status`,
   `state`, `command`, `click-at`, `screenshot`…; `--help` lists all). One game at a time.
 - `horizon-ctl open` makes normal worlds; rings are made through Create New World. Clicks are in GUI pixels: a third of
   a screenshot's. `lodDistance:512` in the instance's `horizon-graphics.txt` turns the far ring on (a new instance starts at 0).
+
+### Companion mods
+
+`ringworld-teleports` and `ringworld-telescope` are repositories of their own beside this one, not on GitHub. They name
+`ringworld` under `[dependencies]` in `horizon-mod.toml` only; the build then gives them this mod as the crate `ringworld`,
+and they use `ringworld::api` (`src/api.rs`) and nothing else of it. A mod id can't have a dash (`ringworld_teleports`).
 
 ### Mixins
 

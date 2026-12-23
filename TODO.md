@@ -32,7 +32,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
   plains"); other villages default to never. See §4.2.
 - **One mod, the ring.** Teleport pads and the telescope become separate mods, `ringworld-teleports` and
   `ringworld-telescope` (§5), that need this one.
-- **Teleport pads** (planned, §5.1): transmitter recipe 8 diamonds around an Eye of Ender; pads may send
+- **Teleport pads** (§5.1): transmitter recipe 8 diamonds around an Eye of Ender; pads may send
   across dimensions; a disc moves players by default, re-crafted for mobs or items (one mode per disc), a
   receiver accepts any number and mode of discs.
 
@@ -113,12 +113,14 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
 - [x] Far terrain ends half a lap away (2026-12-23, `src/mixins/far_reach.rs`). On rings smaller than the default, LOD
       Distance 512 went round past the far side, and the next lap was drawn over the land and walls near the player.
 - [ ] The same can happen with the render distance on a ring under 4096 round (above half a lap in chunks). Not tried.
+- [x] A ring opened while its player was in the Nether didn't know it was one until reopened (2026-12-23): no structure
+      index, no death markers. The seed is now read from any open level.
 - [x] Wardens on a copy (2026-12-23): two laps on, a warden heard a player across the seam, walked over it and killed
       them; from behind glass its sonic boom crossed the seam (10 damage and a push away).
 - [ ] **On main, a change logged at a stored position doesn't reach a player on another lap** (crops growing past the
       seam stayed at age 0 on the client): `Hub::chunk_holders` looks a chunk up by its stored key, but each player was
       sent it under their own. No mixin can reach it. Fix: Horizon PR #27014 (issue #27013), merged 2026-12-23 as 8d70f20807d. Needs an engine pin at or after it.
-      **Blocked** until Horizon's next nightly: checked 2026-12-23, the newest is 2026-12-20 (`c666da0`), without it.
+      **Blocked** until Horizon's next nightly: checked again 2026-12-23, the newest is 2026-12-20 (`c666da0`), without it.
       Then: move the pin, check crops past the seam, and take the note out of the README.
 - [x] Abandoned camps follow their biome's box (2026-12-22): those of the trimmed biomes are off by default.
 
@@ -137,9 +139,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       records the preset as `horizon:world_preset` in `world_gen_settings`; the `ring-final-density` mixin
       hands it to `src/preset.rs`). Checked in game: a Ringworld world is a 16384 × 256 ring, a Default world
       is vanilla. `enabledForNewWorlds` is gone.
-- [~] Dedicated servers: `level-type=ringworld:ringworld` in `server.properties` (Horizon's server records no
-      data-pack preset, so the mod reads the key itself). Not yet run: needs a server folder with the EULA
-      accepted.
+- [x] Dedicated servers: `level-type=ringworld:ringworld` in `server.properties` (Horizon's server records no
+      data-pack preset, so the mod reads the key itself). Run 2026-12-23: a ring of the size in the config, overhead for
+      a player who joins with `horizon-lod-distance` set.
 - [x] A **Customize** button beside World Type opens the Ringworld options (§4.2), drawn by the mod over the
       Create World screen (screen hooks on `world_create`, as the atlas draws its own screen). The choices are
       written to the new world's `options.properties` at creation and are fixed afterwards.
@@ -344,21 +346,27 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
 ## 5. Later
 
 ### 5.1 Companion mod `ringworld-teleports` (separate mod, needs `ringworld`)
-- [ ] `receiver_pad`: thin sci-fi pad, glowing cyan inlay, indestructible; **one per biome**, placed on a small
-      landmark (ocean: floating platform; cave biome: chamber with a shaft) using the base mod's biome belt.
-      Right-click gives a disc linked to it.
-- [ ] `transmitter_pad`: amber inlay, mineable, one disc slot (GUI). Standing on a linked one charges 1.5 s,
-      then teleports to the receiver (safe-spot search, arrival cooldown). Cross-dimension.
-- [ ] `teleport_disc`: linked receiver, biome, mode (players / mobs / items, re-crafted to switch).
-- [ ] Receivers on the atlas (through the base mod's marker API).
-- [ ] Models and textures (pad states, disc per mode), sounds, game tests, its own advancements.
-- [ ] Base mod side: a small public API (biome segments, structure index, add an atlas marker) for companion
-      mods.
+Done 2026-12-23, in its own repository beside this one; its README says how it plays.
+
+- [x] `receiver_pad`: thin sci-fi pad, glowing cyan inlay, indestructible; **one per biome** on a small landmark (ocean:
+      floating platform; cave biome: chamber with a shaft). Right-click gives a disc linked to it. All 36 of a Small
+      ring were built and gave a disc.
+- [x] `transmitter_pad`: amber inlay, mineable, one disc slot. Standing on a linked one charges 1.5 s, then teleports
+      (a safe spot beside a blocked receiver, 3 s before the next). From any dimension, across the seam, and on a
+      dedicated server.
+- [x] `teleport_disc`: linked receiver, biome, mode (players / mobs / items, re-crafted to switch).
+- [x] Receivers on the atlas (through the base mod's marker API).
+- [x] Models, textures, sounds, its own advancements, 15 unit tests.
+- [x] Base mod side: a small public API (`src/api.rs`: biome segments, structure index, atlas markers).
 
 ### 5.2 Companion mod `ringworld-telescope` (separate mod, needs `ringworld`)
-- [ ] Telescope block: camera locked to it, mouse aims, scroll zooms to ~1°; ray-cast against the ring's
-      heightfield; open sky needed. Holding aim surveys a spot and adds its structures to the atlas as automatic
-      markers (§5.3). Its own advancements.
+Done 2026-12-23, in its own repository beside this one; its README says how it plays.
+
+- [x] Telescope block: camera locked to it, mouse aims, scroll zooms to 1°; ray-cast against the ring's heightfield; open
+      sky needed. Holding still surveys a spot and adds its structures to the atlas as automatic markers. Its own
+      advancements, model, sounds, 11 unit tests. Also on a dedicated server.
+- [ ] The far side of a big ring stays coarse through it (16-block cells 5,000 blocks away): Horizon refines a zoomed view
+      at most 3 times (`MAX_ZOOM_BOOST`), and a mod can't raise it.
 
 ### 5.3 Atlas follow-ups
 - [x] Automatic structure markers (2026-12-23, `src/atlas/found.rs`): added when a player first comes near (64
