@@ -15,17 +15,31 @@ use horizon_world::registry::{BlockRegistry, BlockStateId};
 use mod_ringworld::generator::{
     Far, far_cell_z, far_column, far_outside, far_wall_blocks, far_wall_runs,
 };
-use std::sync::{Arc, OnceLock};
+use horizon_client::save::SaveDir;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// The wall's blocks with their states, found once the ring is known (empty: not a ring, or no wall
 /// block the game knows).
 type Blocks = Arc<OnceLock<Vec<(&'static str, BlockStateId)>>>;
+
+/// The source last wrapped and the save of the level it is of. Neither is held here: whoever draws
+/// or serves the terrain holds the source, and it goes with them.
+static KEPT: Mutex<Option<(Weak<SaveDir>, Weak<RingSource>)>> = Mutex::new(None);
+
+/// The wrapped source of the level saved in `save`, while anyone still uses it.
+pub fn kept(save: &Arc<SaveDir>) -> Option<Arc<dyn LodSource>> {
+    let kept = KEPT.lock().unwrap();
+    let (of, source) = kept.as_ref()?;
+    let same = std::ptr::eq(of.as_ptr(), Arc::as_ptr(save));
+    Some(source.upgrade().filter(|_| same)? as Arc<dyn LodSource>)
+}
 
 /// Always wrapped: a new world's window asks for its far terrain before the world knows it is a ring,
 /// and a source left unwrapped then drew the generator's raw rims (stone pillars with grass on top)
 /// for the whole session. The blocks are looked up on first use instead.
 pub fn wrap(
     source: Arc<dyn LodSource>,
+    save: &Arc<SaveDir>,
     registry: &'static BlockRegistry,
     map_ids: Vec<u8>,
     tints: Vec<(u32, u32, u32)>,
@@ -35,6 +49,7 @@ pub fn wrap(
         registry,
         blocks: Arc::default(),
     });
+    *KEPT.lock().unwrap() = Some((Arc::downgrade(save), Arc::downgrade(&wrapped)));
     register_map_sampler(wrapped.clone(), Arc::new(map_ids), Arc::new(tints));
     wrapped
 }

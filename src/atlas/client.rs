@@ -376,6 +376,7 @@ impl Screen {
 
 /// The player left the world: its ring, its markers and what was open are no longer theirs.
 pub fn left() {
+    crate::generator::set_client_ring(None);
     map::set_ring(None);
     labels::set(Vec::new());
     markers::client_clear();

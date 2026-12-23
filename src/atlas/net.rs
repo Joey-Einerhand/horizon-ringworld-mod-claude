@@ -241,6 +241,7 @@ pub fn register(registrar: &mut dyn Registrar) {
         Ok(())
     });
     let ring = view.play_to_client_typed::<RingInfo>(id("atlas_ring"), |v, _| {
+        crate::generator::set_client_ring(Some((v.circumference, v.max_z - v.min_z + 1)));
         map::set_ring(Some(Ring {
             circumference: v.circumference as f32,
             min_z: v.min_z as f32,

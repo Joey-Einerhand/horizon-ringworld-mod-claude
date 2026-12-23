@@ -107,6 +107,18 @@ bindings = [
     { name = "camera", ty = "glam::DVec3", value = "camera" },
 ]
 
+# A guest's compasses: a needle points at the copy of its target nearest the player, by the level's
+# chunk alias. A guest's level has none (its chunks come at the player's own laps), so the needle's
+# is made from the ring the host told it (src/atlas/net.rs, `RingInfo`).
+[[native.mixin]]
+id = "ring-compass-level"
+target = "horizon_client::game::item_draw::Game<'_>::level_state_now"
+kind = "RETURN"
+helper = "src/mixins/compass_level.rs"
+bindings = [
+    { name = "value", ty = "LevelState", value = "$value" },
+]
+
 # The loop walked: a ring world's Overworld is stored once, at 0 <= X < C, and every other X names the
 # same chunks (the game's chunk alias). Crossing the seam is crossing a chunk border: no teleport.
 [[native.mixin]]

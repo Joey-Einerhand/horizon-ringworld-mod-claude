@@ -478,7 +478,30 @@ pub fn ring_noise() -> Option<NoiseMap> {
 /// below the ring's axis. `None`: not a ring, or the camera at or above the axis.
 pub fn ring_warp(camera_y: f64) -> Option<(f32, f32)> {
     let ring = FAR_RING.read().unwrap();
-    warp_of(&ring.as_ref()?.walls.ring, camera_y)
+    match ring.as_ref() {
+        Some(ring) => warp_of(&ring.walls.ring, camera_y),
+        None => warp_of(&(*CLIENT_RING.read().unwrap())?, camera_y),
+    }
+}
+
+/// The ring of the server this game is a guest of, as that server told it: its measures only, for
+/// what the client draws and points at. The host's own ring is `FAR_RING`.
+static CLIENT_RING: RwLock<Option<Ring>> = RwLock::new(None);
+
+/// The server told this client its ring's measures; `None` once the player leaves it.
+pub fn set_client_ring(measures: Option<(i32, i32)>) {
+    *CLIENT_RING.write().unwrap() = measures.and_then(|(c, w)| guest_ring(c, w));
+}
+
+/// The ring of those measures, as far as a guest needs one: not its walls' height or seed. None
+/// for measures no ring has, whatever a server says.
+fn guest_ring(circumference: i32, width: i32) -> Option<Ring> {
+    Ring::new(circumference, width, crate::ring::layout::DEFAULT_WALL_HEIGHT, 0).ok()
+}
+
+/// Blocks once round the ring the player is on, hosted here or not.
+pub fn client_circumference() -> Option<i32> {
+    ring_circumference().or_else(|| CLIENT_RING.read().unwrap().map(|r| r.circumference))
 }
 
 fn warp_of(ring: &Ring, camera_y: f64) -> Option<(f32, f32)> {
@@ -1066,5 +1089,17 @@ mod loop_tests {
         let (_, high) = warp_of(&g, 164.0).unwrap();
         assert!((eye - high - 100.0).abs() < 1e-3);
         assert!(warp_of(&g, 64.0 + g.radius()).is_none());
+    }
+
+    #[test]
+    fn a_guest_sees_the_hosts_bend() {
+        let host = Ring::new(8192, 192, 250, 97).unwrap();
+        let guest = guest_ring(8192, 192).unwrap();
+        for y in [-60.0, 64.0, 300.0] {
+            assert_eq!(warp_of(&guest, y), warp_of(&host, y));
+        }
+        for (c, w) in [(0, 256), (-16384, 256), (16384, 0), (i32::MAX, 256)] {
+            assert_eq!(guest_ring(c, w), None);
+        }
     }
 }
