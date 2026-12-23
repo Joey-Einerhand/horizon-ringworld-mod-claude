@@ -1,0 +1,110 @@
+# Ringworld
+
+A mod for [Horizon](https://github.com/horizon-rust/horizon) (Minecraft Java 26.4.1) that turns the Overworld into a
+ringworld: a band of land with a wall along each edge, that closes on itself. Look up and you see the rest of the
+world curving overhead. Walk far enough and you are back where you started.
+
+The Nether and the End stay as they are, and so does every world that isn't a ring.
+
+Inspired by [RingWorld by Delaser](https://github.com/Delaser/RingWorld).
+
+## Installing
+
+1. Put the mod in the `horizon-native-mods` folder of your game folder (the one that holds `options.txt`).
+2. Turn it on on the launcher's **Mods** page. The launcher builds it, which takes a while the first time.
+
+Everyone who joins a ring world needs the mod too, in the same version.
+
+## Making a ring
+
+On **Create New World**, World Type is already **Ringworld**. The **Customize** button beside it opens the options.
+They are fixed once the world is made.
+
+| Option | Default | Choices |
+| --- | --- | --- |
+| Ring size | Default, 16384 × 256 blocks | Small 8192 × 128, Large 32768 × 512, or Custom |
+| Wall height | 213, its top at Y 148 | 128 to 376 blocks from the bottom of the world |
+| Spawn biome | Random | Any biome set to ✓ |
+| Ring river | Off | Has no effect yet |
+
+**Preview seed** shows the ring a seed gives before you make the world.
+
+On the **Spawn biomes** and **Spawn structures** pages, click a box to change it:
+
+- **✓ always**: on the ring at least once, as far as it has a biome it fits in.
+- **🎲 by chance**: wherever normal world generation puts it, or nowhere.
+- **✗ never**: left out.
+
+A cave biome set to ✓ also turns on the land it lies under. More biomes on ✓ means a shorter stretch for each, so a
+small ring is best with fewer of them.
+
+## Living on the ring
+
+- The seam where the ring closes can't be seen or felt. Builds, mobs, redstone, water and maps carry on across it.
+  One known problem: crops past the seam can look as if they don't grow until a newer Horizon build is used.
+- X keeps counting up as you go round: on the default ring, X 100 and X 16484 are the same place.
+- Compasses point the short way round.
+- You can climb the walls, build on them, go over them, and dig out through the bottom. Outside is only the void.
+- Far terrain shows the whole ring, with what players built on it and just outside it.
+
+## The Atlas
+
+Press **M**, or the button in your inventory, for a map of the whole ring. There is nothing to explore first. The key
+can be changed in Controls.
+
+- **Drag** the space around the ring to spin it, or drag the band to turn it like a wheel. **Right-drag** moves the view,
+  and **scroll** zooms from the whole ring down to single builds.
+- **Add marker**, then click the band and type a name. Each marker can have its own icon and colour.
+- **Click a marker** to rename, track or remove it.
+- **Track** puts a compass at the top of the screen that points to that marker and shows how far it is.
+- **Structures** are marked when you come near one: 64 blocks, 16 for those underground, 4 for buried treasure. The
+  buttons on the right hide each kind.
+- **Your last death** on the ring is marked with a skull. The next death moves it.
+
+### Sharing it
+
+- **Atlas Records**: use a book on a cartography table. It becomes a copy of your markers. Another player using it
+  chooses which ones to add to their own Atlas.
+- **Atlas Link**: craft a diamond and a compass together. Use it once to bind it to yourself, then have another player
+  use it. From then on you share all markers, also those either of you adds later. **Unlink** in the Atlas ends it.
+
+## Settings
+
+**Options > Mods > Ringworld > Config** has the Atlas's map quality, what it shows, and the marker compass. Two more are for
+worlds you host: death markers, and whether Atlas Records are used up when someone merges them.
+
+## Commands
+
+| Command | Shows |
+| --- | --- |
+| `/ringworld info` | The size of this ring |
+| `/ringworld biomes` | The stretches of biome round the ring |
+| `/ringworld structures` | The structures on the ring |
+| `/ringworld structures nearest <structure>` | The nearest one of a kind |
+
+`/locate` also works, but it can name the one ✓ promised you when another is nearer.
+
+## Advancements
+
+The Ringworld tab has seven, among them **Full Circle** (walk or ride one whole lap; flying and teleporting don't count)
+and **Seen It All** (come near every kind of structure your ring was made to hold).
+
+## Dedicated servers
+
+This has not been tried on a real dedicated server yet.
+
+1. Set `level-type=ringworld:ringworld` in `server.properties` before the world is made.
+2. Set the ring's size in `config/ringworld.properties`: `circumferenceBlocks`, `widthBlocks` and `wallHeightBlocks`.
+   It is read when the world is made; an existing world keeps its size.
+3. For the ring overhead, set `horizon-lod-distance` in `server.properties` to how far players may see, in chunks. It is
+   0, off, unless you set it. 512 reaches all the way round the default ring.
+
+`deathMarkers` and `atlasRecordsSingleUse` in `config/ringworld.properties` are the two switches from the settings page.
+
+A world opened to LAN never sends far terrain to guests, so they see the land near them but not the ring overhead.
+That is how Horizon works for every world.
+
+## More
+
+[`TODO.md`](TODO.md) has what is done and what is next, and [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) says how to build
+and test the mod. AGPL-3.0, © 2026 Joey Einerhand.
