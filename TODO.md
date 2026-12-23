@@ -1,6 +1,6 @@
 # Horizon-Ringworld — what we have, what we decided, what's next
 
-A native Horizon (Minecraft Java 26.3 in Rust) mod that turns the Overworld into a ringworld: a band that
+A native Horizon (Minecraft Java 26.4.1 in Rust) mod that turns the Overworld into a ringworld: a band that
 wraps around, closes overhead and is walled on both rims, with an atlas of the whole ring. All of its code
 is our own (since 2026-12-07: the ring model, terrain-noise map and walls were rewritten from scratch).
 Inspired by [RingWorld by Delaser](https://github.com/Delaser/RingWorld); the mod's description says so.
@@ -45,7 +45,8 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       prebuilt SDK, `native-build`, `horizon-ctl` driving, two-player LAN recipe).
 - [x] Ring model (`src/ring/layout.rs`: radius C/2π, wrapping, band bounds, size checks) with unit tests.
 - [x] Settings: a world's ring is its saved `<world>/horizon-mod-data/ringworld/options.properties` plus the
-      world seed; worlds from before that file read their sizes from the old `settings.properties`.
+      world seed. Rings from before that file (3 December 2026) no longer open: the title screen says why and
+      nothing in the world is written (2026-12-23, `src/mixins/refuse_old*.rs`; checked in game, 233 files the same).
       `config/ringworld.properties` holds the sizes for new worlds without an options screen (a dedicated
       server) and `atlasRecordsSingleUse`; `/ringworld info`.
 
@@ -95,16 +96,28 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
 
 ## 3. Known issues
 
-- [ ] **Seed 97 village on the wall top** (width 256, C 16384; world `ArtCheck` in `ringworld-dev`): a village
-      street near x 30 z 45 overhangs the inner wall's top with a villager and golem on it. Structures are
-      placed with the generator's heights, which don't know the walls; pieces reaching into a rim should be
-      cut off or the structure moved off the rim. Folds into §4.3's structure planner.
-- [ ] **LAN guests never learn the ring period** (needs a host-to-guest message): their compasses and anything
-      else client-side that needs the period use the stored copy.
-- [ ] Far terrain outside the band doesn't show what players built there (keep skipping untouched void).
-- [ ] A dedicated server's far terrain (`lod_net`) isn't wrapped as the ring yet.
-- [ ] Worlds made before 2026-11-25 can show far terrain unshaped where half-generated chunks were saved.
-- [ ] Wardens on a copy untested.
+- [x] Seed 97 village on the wall top: fixed by `ab8ade2` (pieces reaching into a rim are left out), made after
+      that world. Checked in game 2026-12-23 with seed 97, villages "By chance": the village at x 144 z 96, 10 blocks
+      from the wall, stops at it; no foreign block in or on either wall there or beside ten other structures.
+- [x] LAN guests learn the ring from the host when they join (2026-12-23, the Atlas's hello): the bend, and compasses
+      the short way round. Checked with a bot that got the ring on joining, and with a client made to ignore its own
+      ring; not with two real game clients at once.
+- [x] Far terrain shows what players built outside the band (2026-12-23, `src/ring/builds.rs`), in columns up to 16
+      blocks wide; and what they built past the seam, on every lap (`src/ring/laps.rs`). The second works round an
+      engine bug: `Streaming::set_alias` at level open sets the alias before `begin_plan_update` compares it, so
+      `lod_alias` stays empty and far terrain past the seam came without saved builds. Reported 2026-12-23 as
+      [#27408](https://github.com/horizon-rust/horizon/issues/27408).
+- [~] A dedicated server's far terrain is wrapped as the ring (2026-12-23). Checked through a LAN host made to offer far
+      terrain, which serves it with the same code: 4266 tiles in 19 s, void outside, rims to Y 149, builds included.
+      **Blocked: a real dedicated server.** It needs `eula=true`, and accepting the Minecraft EULA is the user's to do.
+- [x] Wardens on a copy (2026-12-23): two laps on, a warden heard a player across the seam, walked over it and killed
+      them; from behind glass its sonic boom crossed the seam (10 damage and a push away).
+- [ ] **On main, a change logged at a stored position doesn't reach a player on another lap** (crops growing past the
+      seam stayed at age 0 on the client): `Hub::chunk_holders` looks a chunk up by its stored key, but each player was
+      sent it under their own. No mixin can reach it. Fix: Horizon PR #27014 (issue #27013), merged 2026-12-23 as 8d70f20807d. Needs an engine pin at or after it.
+      **Blocked** until Horizon's next nightly: checked 2026-12-23, the newest is 2026-12-20 (`c666da0`), without it.
+      Then: move the pin, check crops past the seam, and take the note out of the README.
+- [x] Abandoned camps follow their biome's box (2026-12-22): those of the trimmed biomes are off by default.
 
 ---
 
@@ -278,13 +291,12 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       planned one is at 224). `/locate` only ever reports the planned start: like vanilla's
       `findNearestMapStructure` it stops at the first search ring with a hit, counted in each set's own
       spacing, and the planned set's spacing spans the whole ring, so its start hits at ring 0.
-- [ ] `/locate` for a ✓ structure that also places randomly (mineshaft, ruined portal, …) names the planned
-      start even when a random one is nearer. Vanilla behaviour for overlapping sets; maybe have
-      `/ringworld structures` list the nearest of either (§5.2 structure index).
+- [x] `/ringworld structures nearest <id>` finds the nearest of a type, random or planned (2026-12-22); vanilla's
+      `/locate` names the planned start even when a random one is nearer.
 - [x] **✗ never** is enforced for random placement too (the structure set or its biome tags are filtered),
       so e.g. no desert village appears by chance.
-- [ ] **Structure index:** every structure start (planned and random) recorded with type, box and centre —
-      feeds `/ringworld structures` and the atlas's automatic markers (§5.2).
+- [x] **Structure index** (2026-12-22, `src/structures.rs`): every start seen, planned and random, with its box, saved
+      with the world; feeds `/ringworld structures`. `take_newly_near` is ready for the atlas's automatic markers.
 - [x] **Spawn:** Random picks a spot on land in any biome (vanilla's spawn search, inside the band); a chosen
       biome puts spawn near that biome segment's centre.
 - [x] **Belt built and checked in game (2026-12-03), `src/belt.rs`:** the five climate density entries
@@ -302,10 +314,14 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       at its core. Spawn: the chosen biome's core, or for Random a land segment's core picked by the seed
       (the first test spawn landed in the sea and drowned). Rings made before the options keep vanilla's
       climate.
-- [~] Unit tests: sample the biome source round the ring for many seeds × the three sizes → every **✓** biome
-      present and no **✗** biome; planned structures inside the band and off the rims. Biome half done
-      (`belt::tests`; with `RINGWORLD_BIOME_PARAMETERS=<resources>/biome-parameters/overworld.json` they also
-      check the game's own table, 20 seeds × 3 sizes).
+- [x] Unit tests: sample the biome source round the ring for many seeds × the three sizes → every **✓** biome
+      present and no **✗** biome; planned structures inside the band and off the rims
+      (`belt::tests`, `planner::tests`; with `RINGWORLD_BIOME_PARAMETERS=<resources>/biome-parameters/overworld.json` they also
+      check the game's own tables). The structure half (2026-12-23) found that half
+      the planned monuments touched a wall on Small rings and were dropped; the planner now takes the row that fits.
+- [ ] Some planned structures don't generate: in five test worlds the ancient city three times, the desert pyramid
+      three times, a cold ocean ruin and a mountain ruined portal once. The spot is right by biome and walls, but the
+      game's own checks there turn it down (not looked into yet).
 
 ### Decided (2026-12-03)
 - Biomes and structures use the three-way box (✓ always / 🎲 by chance / ✗ never); defaults as above.
@@ -342,35 +358,60 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       markers (§5.3). Its own advancements.
 
 ### 5.3 Atlas follow-ups
-- [ ] Automatic structure markers from the structure index when a player first comes near a structure (or
-      surveys it with the telescope mod); icons per type; hideable per type, not deletable. Also enables the
-      merge dialog's "structure markers only".
-- [ ] Marker icons and colours, a beam or compass HUD toward a marker, a death marker (config).
-- [ ] Biome labels on the atlas.
+- [x] Automatic structure markers (2026-12-23, `src/atlas/found.rs`): added when a player first comes near (64
+      blocks; 16 for what lies underground, 4 for buried treasure), 13 kinds with their own icon and colour, a
+      button on the atlas hides each kind, name on hover, not editable. Checked in game with a reload, and
+      2026-12-23 with two linked players (host and a bot): each one's finds reached the other, none before linking.
+- [x] Marker icons (10) and the 16 dye colours; biome names along the band with a Biomes toggle (2026-12-22). A
+      linked guest gets the icons and colours (2026-12-23).
+- [x] A compass HUD toward the tracked marker (Atlas: click a marker, Track; client setting) and a death marker
+      (`deathMarkers` in `ringworld.properties`). Checked in game 2026-12-23.
 
 ### 5.4 Polish
-- [ ] **Real hull underside to match the Atlas:** build the ring's outer face under the band in the world to
-      look like `assets/ringworld/textures/block/atlas_hull.png` (wide staggered steel plates, riveted seams, a
-      heavy rib every so often, the odd grille and hatch).
-- [ ] English lang file, creative tab.
-- [ ] **Advancements** (proposal, tab "Ringworld"):
-      | Advancement | How |
-      |---|---|
-      | **Ringworld** (tab root) | Enter a ring world |
-      | **On the Wall** | Stand on top of a rim wall |
-      | **Beyond the Wall** | Stand outside the band |
-      | **And Even Further Beyond** | Stand 150 blocks outside a wall |
-      | **Cartographer** | Place your first atlas marker |
-      | **Full Circle** | Walk (or ride) one whole lap of the ring |
-      | **Seen It All** | Come near every structure type set to ✓ in your world (challenge) |
-- [ ] Mod settings screen for client and server options; README player guide.
+- [x] **Hull under the band** (2026-12-22, `src/ring/hull.rs`), new chunks only: plating at Y -63 with lamps, ribs
+      standing out at Y -64 (no light is kept below it), no bedrock: players can dig out (user's choice). Coarse far terrain doesn't show it.
+- [x] **Advancements** tab, creative tab and lang file (2026-12-22, `src/advancements.rs`). Checked in game: Ringworld,
+      On the Wall, Beyond the Wall, And Even Further Beyond, Cartographer, and Seen It All's progress.
+- [x] Full Circle (one lap on the wall top, X 100 to 16484) and Seen It All to the end (all 37 planned kinds): checked in
+      game 2026-12-23, as were the creative tab and the camps' defaults in the options screen.
+- [x] Settings page (Options > Mods > Ringworld > Config, `src/settings.rs`): the Atlas's settings, and the
+      switches of `ringworld.properties` for worlds you host. Ring sizes stay with the Create World screen.
+- [x] README player guide (2026-12-23).
+- [ ] Ring river: nothing makes a river yet, so the option is hidden since 2026-12-23 (still stored as off).
 
 ---
 
 ## 6. Upstream (Horizon)
 
-Horizon is on GitLab now (`gitlab.com/horizon-rust/horizon`). State in `docs/upstream/SUBMIT.md`. Draft MRs
-from the fork `Joey-Einerhand/horizon`, opened 2026-12-07 with main merged: !21380 structure markers, !21381
-coordinate map, !21382 world warp (these replace !20415–!20417, whose source branches couldn't be updated),
-!21383 chunk shaper (#21342), !21384 far lattice (#21343). !21386 periodic levels (#21344, implementing the
-proposal #20413). Each draft is marked ready once its `pr_ready` block is in.
+Our engine work moved back to GitHub on 2026-12-10 (GitHub had come back with the same `main`; maintainers
+port GitLab MRs there too). The GitLab MRs and issues are closed with a pointer. State in
+`docs/upstream/SUBMIT.md`, the split plan in `docs/upstream/hook-split.md`. Open and ready on GitHub: #20415
+structure markers, #20416 coordinate map, #20417 world warp (reworked: the bend is the mod's), #21334 chunk
+shaper, #21335 far lattice, #21336 chunk alias (H1a), #21337 `server_packet_send` (H2), #21338
+`move_entity_by` (H3), #21339 H1b, #21340 H1c, #21341 H4. GitLab !21386 periodic levels is closed, replaced by
+the split. Below, `!N` are the old GitLab MR numbers.
+
+- [x] Parity harness on structure-markers, coordinate-map, chunk-shaper, chunk-alias and clientbound-rewriter
+      (2026-12-08, all pass; `management_protocol` fails on `main` too), results in the MR bodies; far-lattice
+      in-game proof on !21384. Parity needs a short TEMP (`E:/ptmp`): with the 8.3 path the vanilla oracle
+      can't open its loopback pipe.
+- [x] H1b (GitHub #21339, issue #21329; was !21460) (ready; until !21395 merges it carries H1a's commits, H1b is `ffa1311918f`). pr_ready 27 min; its two Rust failures were main's at the base, fixed by !21417/!21420.
+- [x] H1c (GitHub #21340, issue #21330; was !21476), ready, on !21460 (`ringworld/worldgen-alias`, H1c is `644d3b4e0ce`): starts only at
+  stored chunks, beardifier and a structures-only pass across an aliased edge, decoration with neighbours at their
+  aliases, /locate from the aliases, far terrain via `streaming/alias_lod.rs`. pr_ready 15 min; 10 worldgen
+  harnesses pass.
+- [x] H4 (GitHub #21341, issue #21333; was !21482), ready, on !21460 (`ringworld/alias-nearest`, H4 is `93b0a4a4490`, main merged in at
+  `48c76054590`): `ChunkAlias::nearest` at due ticks, block entity ticks, pistons, sculk, portal search, entity
+  tracking and the compass. Offered ahead of rdbtCVS's agreement; note on #20413 2026-12-08. 14 of 15 harnesses pass;
+  `redstone` fails identically on main.
+- WSL builds: disk 250 GB, sccache, 6 jobs (`tools/pr-ready-wsl.sh`). pr_ready's cargo stops at the first failing
+  binary (client-lib, main's two broken tests at base `1178e25e2`): rerun later crates with `--no-fail-fast`.
+- [x] Review round 2026-12-10: every CodeRabbit comment on #21334, #21336–#21341 fixed or answered (H1a merged
+      into H1b, H1b into H1c and H4); the old #20417 comments answered (the rework had fixed them). `ChunkAlias`
+      now says the neighbourhood moves along (`stored(c + d) == stored(stored(c) + d)`): a ring or torus
+      qualifies, one chunk mapped alone or two regions linked at a seam don't.
+- [x] H1c follow-up: structures across an aliased edge are found when the game asks which structure a spot is in. The
+      engine does it since #21340. Checked in game 2026-12-23 on laps 0, 1, 2 and −1: a mineshaft corridor over the
+      seam is found on both sides of it, and nothing just outside it.
+- [x] The mod's loop runs on main's hooks (2026-12-22, main `0775370`, Minecraft 26.4.1): the chunk alias
+      (`src/mixins/chunk_alias.rs`), `clientbound_rewriter_for` (`src/ring/view.rs`) and `EntityRef::move_by`.
