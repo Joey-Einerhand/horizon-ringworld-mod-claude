@@ -141,6 +141,18 @@ bindings = [
     { name = "camera", ty = "glam::DVec3", value = "camera" },
 ]
 
+# Far terrain ends half a lap away, whatever LOD Distance says: past it the ring's next lap would be drawn
+# over the land around the player (a ring smaller than the default, or a distance past 512).
+[[native.mixin]]
+id = "ring-far-reach"
+target = "horizon_client::game::render_settings::Game<'_>::far_terrain_choice"
+kind = "RETURN"
+helper = "src/mixins/far_reach.rs"
+bindings = [
+    { name = "game", ty = "&Game<'_>", value = "&*self" },
+    { name = "value", ty = "(u32, bool)", value = "$value" },
+]
+
 # A guest's compasses: a needle points at the copy of its target nearest the player, by the level's
 # chunk alias. A guest's level has none (its chunks come at the player's own laps), so the needle's
 # is made from the ring the host told it (src/atlas/net.rs, `RingInfo`).

@@ -473,6 +473,22 @@ pub fn ring_warp(camera_y: f64) -> Option<(f32, f32)> {
     }
 }
 
+/// The farthest far terrain may reach on the ring in view, in chunks: half a lap, where both ways round
+/// meet overhead. Any farther and the ring's next lap is drawn over the land around the player.
+/// `None`: not a ring.
+pub fn far_reach() -> Option<u32> {
+    let ring = FAR_RING.read().unwrap();
+    let circumference = match ring.as_ref() {
+        Some(ring) => ring.walls.ring.circumference,
+        None => (*CLIENT_RING.read().unwrap())?.circumference,
+    };
+    Some(half_lap(circumference))
+}
+
+fn half_lap(circumference: i32) -> u32 {
+    (circumference / 32).unsigned_abs()
+}
+
 /// The ring of the server this game is a guest of, as that server told it: its measures only, for
 /// what the client draws and points at. The host's own ring is `FAR_RING`.
 static CLIENT_RING: RwLock<Option<Ring>> = RwLock::new(None);
@@ -1059,6 +1075,17 @@ mod loop_tests {
         assert_ne!(noise.map(0, 0), noise.map(8_192, 0));
         assert_eq!(noise.seed_chunk(1_024, 3), [0, 3]);
         assert_eq!(noise.seed_chunk(-1, 3), [1_023, 3]);
+    }
+
+    #[test]
+    fn far_terrain_ends_where_the_ring_closes() {
+        for (circumference, chunks) in [(8192, 256), (16384, 512), (32768, 1024)] {
+            assert_eq!(half_lap(circumference), chunks);
+            // The last blocks in reach, bent, are overhead: at half a turn, never past it.
+            let (radius, _) = warp_of(&Ring::new(circumference, 256, 213, 7).unwrap(), 64.0).unwrap();
+            let turn = f64::from(chunks * 16) / f64::from(radius);
+            assert!((turn - std::f64::consts::PI).abs() < 1e-4, "{turn}");
+        }
     }
 
     #[test]
