@@ -90,13 +90,18 @@ and **Seen It All** (come near every kind of structure your ring was made to hol
 
 ## Dedicated servers
 
-This has not been tried on a real dedicated server yet.
+Players join with this mod installed. They need nothing else: the server tells them the ring's size.
 
-1. Set `level-type=ringworld:ringworld` in `server.properties` before the world is made.
+1. Set the world type before the world is made: `level_type = "ringworld:ringworld"` in Horizon's `server.toml`, or
+   `level-type=ringworld:ringworld` in `server.properties`.
 2. Set the ring's size in `config/ringworld.properties`: `circumferenceBlocks`, `widthBlocks` and `wallHeightBlocks`.
    It is read when the world is made; an existing world keeps its size.
-3. For the ring overhead, set `horizon-lod-distance` in `server.properties` to how far players may see, in chunks. It is
-   0, off, unless you set it. 512 reaches all the way round the default ring.
+3. For the ring overhead, set `horizon-lod-distance` to how far players may see, in chunks: under `[properties]` in
+   `server.toml`, or in `server.properties`. It is 0, off, unless you set it. 512 reaches all the way round the default ring.
+   Players also need a high enough LOD Distance in their own Video Settings.
+
+On its first start the server logs `Failed to parse level-type ringworld:ringworld, defaulting to minecraft:normal`. That is
+harmless: Horizon doesn't know the mod's world type there, and the mod makes the ring anyway. `/ringworld info` shows it.
 
 `deathMarkers` and `atlasRecordsSingleUse` in `config/ringworld.properties` are the two switches from the settings page.
 

@@ -1,180 +1,139 @@
 # Development process (Horizon-Ringworld)
 
 How this mod is built, tested and taken upstream. Keep it current: it is the hand-over note when a work
-session's context is lost.
+session's context is lost. Checked against the disk on 2026-12-23.
 
 ## Machines and paths
 
 | What | Where |
 |---|---|
 | This mod | `D:\Code\GitAndGithub\Horizon-Ringworld` (git, AGPL-3.0); remote `origin` = Joey-Einerhand/horizon-ringworld-mod-claude (private), branch `main` |
-| Horizon checkout (reference, upstream drafts) | `D:\Code\GitAndGithub\horizon` (origin = horizon-rust/horizon, fork = Joey-Einerhand/horizon over HTTPS) |
-| Horizon in WSL (MR checks) | Ubuntu 22.04, `~/horizon` (recloned 2026-12-07 from GitLab, blob:none; remotes origin + gl), Python 3.12 at `~/bin/python3` (uv), Rust in `~/.cargo` |
-| Launcher | `$env:LOCALAPPDATA\Programs\Horizon Launcher\horizon-launcher.exe` (not on PATH) |
-| Dev instance | `Ringworld Dev`, kept on `nightly-2026-11-20-0a875da` |
-| Vanilla data | `D:\...\horizon\.local` (regenerate: `horizon-prepare --prepare --server-jar .local/server-26.3.jar`, `horizon-prepare sounds`, `python tools/port_ledger.py build`; Java 25 at `C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`) |
+| Engine checkout | `E:\horizon`, branch `ringworld/dev3` = main `0775370` plus local build fixes (`a1b8c3e`, not pushed). Its built tools are in `target\fast\` (`horizon-ctl.exe`), its game data in `.local\horizon-client\26.4.1` |
+| Reference checkout, port ledger | `D:\Code\GitAndGithub\horizon` (origin = horizon-rust/horizon, fork = Joey-Einerhand/horizon over HTTPS); its `.local` is Minecraft 26.3's |
+| Build folder | `E:\horizon-builds`: `prebuilt-0775370` (the SDK the mod links against), `prebuilt-root` (its target dir), `mc-26.4.1` (Minecraft's files), `mod-src` (what `tools/build.sh` exports), `mod-test` (the unit tests' target dir), `mainshots` (screenshots), `server` (test servers), `pr-logs`, `pr-media` |
+| Older prebuilt games | `E:\horizon-builds\prebuilt-87c2178` (the `ringworld-dev` instance's) and `prebuilt-a1b8c3e` |
+| Horizon in WSL (PR checks) | distro `horizon-build` (Ubuntu 22.04) at `E:\WSL\horizon-build`, disk capped at 250 GB; `~/horizon`, Python 3.12 at `~/bin/python3` (uv), Rust in `~/.cargo` |
+| Launcher | `%LOCALAPPDATA%\Programs\Horizon Launcher\horizon-launcher.exe` (not on PATH), 0.2.111 or newer |
+| Launcher's versions | `%APPDATA%\horizon-launcher\versions`: `developer-22cba993…` is the pinned engine; every build adds a `native-0775370-<hash>` (~1 GB) |
+| Instances | `ringworld-main`: tests. `ringworld-dev`: the user's own worlds on Minecraft 26.3 (`native-87c2178-…`); **never** build into it, start it or open its worlds, a 26.3 world opened in 26.4.1 is probably upgraded for good |
 
-D: is a slow SMR hard drive; E: is NVMe. Process launches on Windows are slow under Malwarebytes, so long
-checks run in WSL (about 9 ms per launch there, against 170–205 ms on Windows).
+D: is a slow SMR hard drive; E: is NVMe. `E:\horizon-builds`, `E:\horizon`, `~\.cargo`, `~\.rustup` and
+`C:\msys64\mingw64\bin` are in Malwarebytes' allow list; process launches elsewhere take 170–205 ms.
 
 ## The mod
 
-- Native mod (`[native]` in `horizon-mod.toml`), pinned to Horizon build `0a875da91dbb…` with its signed SDK in
-  `.horizon/sdk/` (fetched by any `cargo horizon-mod` command; never committed).
-- Day to day: `cargo check` / `cargo test` in this repo. Pure modules (geometry, settings, rim styles, noise
-  mapping) must stay testable without the game.
-- In game: build with the launcher into the dev instance, never the main `Horizon` instance:
+- Native mod (`[native]` in `horizon-mod.toml`), pinned to an exact Horizon commit. The version players can use must be a
+  nightly or release; `0775370` is main on 2026-12-22, which only this PC has as a developer build.
+- **Unit tests:** `bash tools/test.sh` (~15 s, 6 jobs; `JOBS=` changes it). It points `horizon-mod-api` at `E:/horizon` and
+  puts the Cargo files back. With the game's own biome table it also runs the `the_games_…` tests. Pure modules
+  (geometry, settings, planner, noise mapping) must stay testable without the game.
+- **Build:** commit, then `bash tools/build.sh` (~70 s): it builds the committed HEAD into `ringworld-main` and prints the
+  version's name. The detail is in `%APPDATA%\horizon-launcher\native\build.log`. Give it several mod folders to build a
+  companion mod along. `tools/dev-build.ps1` is the older script for `ringworld-dev`; don't use it for this pin.
+- **Play for a test:** `bash tools/play.sh native-0775370-<hash> [--world NAME]`, always **by name** (without `--version` the
+  launcher started the base without the mod), then drive it with `E:\horizon\target\fast\horizon-ctl.exe` (`status`,
+  `state`, `command`, `click-at`, `screenshot`…; `--help` lists all). One game at a time.
+- `horizon-ctl open` makes normal worlds; rings are made through Create New World. Clicks are in GUI pixels: a third of
+  a screenshot's. `lodDistance:512` in the instance's `horizon-graphics.txt` turns the far ring on (a new instance starts at 0).
 
-  ```powershell
-  $p = Start-Process "$env:LOCALAPPDATA\Programs\Horizon Launcher\horizon-launcher.exe" -ArgumentList @('native-build','D:\Code\GitAndGithub\Horizon-Ringworld','--instance','ringworld-dev','--trust-native-code') -NoNewWindow -Wait -PassThru -RedirectStandardOutput nb-out.txt -RedirectStandardError nb-err.txt; $p.ExitCode
-  ```
+### Mixins
 
-  Use `Start-Process -Wait`: the launcher is a windowed program, and `& launcher ... *> file` returns before the
-  build finishes. Pass the instance **id** (`ringworld-dev`): `Start-Process` doesn't quote arguments with spaces.
-  A warm rebuild takes about a minute (compile ~8 s). Progress goes to stderr; the detail to
-  `%APPDATA%\horizon-launcher\native\build.log`.
-  Every build installs a new ~1 GB version (`%APPDATA%\horizon-launcher\versions\native-0a875da-<hash>`) and
-  points the instance at it; the old ones stay. The one in use is `instances.json` -> `ringworld-dev.version`;
-  `tools/dev-build.ps1` builds and then runs `horizon-launcher storage --clear spare-game-builds`, which
-  removes the builds no instance plays (the launcher has no way to update a version in place).
-- Mixins can only target functions in `functions.json` (`native\prebuilt\<commit>-...\engine\`): almost
-  all are the game crate `horizon_client` (`crates/horizon-client/src/game/`). The library modules
-  (`vanillagen`, `lod`, `save`, ...) are `horizon_client_lib` and mostly not there. A RETURN mixin can't
-  sit on a body with `?` or closures; OVERWRITE the body instead when it is small.
+- A `[[native.mixin]]` reaches any non-generic function of the game crate `horizon_client`
+  (`crates/horizon-client/src/game/`) that is in `functions.json` (`prebuilt-0775370`). The library modules (`vanillagen`,
+  `lod`, `save`, …) are `horizon_client_lib` and mostly not there; lower crates need
+  `#[horizon_mod_api_macros::replaceable]` upstream. A function that takes `self` by value can't be targeted.
+- A RETURN mixin can't sit on a body with `?` or closures; OVERWRITE the body instead when it is small.
+- A cancellable HEAD helper returns `::core::ops::ControlFlow<R>`, `R` spelled exactly as the target spells its return type.
+- Helpers may not carry doc comments or attributes (`E_INVALID_HELPER`): use `//` comments.
+- Every OVERWRITE pins `fingerprint = "<sha256 of the target function's span>"`. Put 64 zeros, build, and copy the `got …`
+  value from the E_FINGERPRINT error (one row per build).
+- A mixin copy of a lower-crate replaceable function takes its file's imports: the target's module must import only
+  public items.
+- Find the Rust port of a vanilla method with `python tools/port_ledger.py where Class.method` in the Horizon checkout.
 
-  The launcher downloads the pinned SDK slices and its own Rust, compiles the mod, applies `[[native.mixin]]`
-  rows, and installs the build as the version the instance plays. Its log: `native/build.log`.
-- Repinning: `cargo horizon-mod update` (then rebuild); re-read every mixin target at the new commit.
-- Find the Rust port of a vanilla method with `python tools/port_ledger.py where Class.method` in the Horizon
-  checkout. A `[[native.mixin]]` reaches any non-generic `horizon-client` function; lower crates need
-  `#[horizon_mod_api_macros::replaceable]` upstream.
-
-## Building against unmerged engine changes (developer install)
-
-The loop (noise map, world warp, structure markers) needs engine changes that are not in any release yet, so
-the mod pins a local Horizon instead: branch `ringworld/dev` in `E:\horizon`, a merge of the three PR branches
-(`ringworld/world-warp`, `ringworld/coordinate-map`, `ringworld/structure-markers`). `[native] horizon` in
-`horizon-mod.toml` is that merge's commit. To redo it after any branch moves:
-
-1. In `E:\horizon`: `git switch ringworld/dev`, merge the branches, commit (the checkout must be clean).
-2. `cargo build --profile fast -p horizon-game`, then `-p horizon-prepare -p horizon-server` and
-   `-p horizon-client-lib --bin horizon-ctl` as separate commands (`--bin` narrows every package).
-3. Exporters: `target/fast/horizon-prepare compile-exporters` (JDK 25 on PATH, `.local/minecraft/26.3` copied
-   from the D: checkout), then copy the printed folder's `server/`, `client/` and `manifest.json` into
-   `exporters/` (git-ignored).
-4. `cargo run --profile fast --locked -p cargo-horizon-mod -- wasm-std E:\horizon\target\fast\horizon-wasm-std.wasm`.
-5. The user runs (it trusts unsigned code, so it is theirs to run):
-   `horizon-launcher developer-install E:\horizon --program E:\horizon\target\fast\horizon-client.exe --trust-unsigned`,
-   then `horizon-launcher prepare --version developer-<hash>`.
-6. The prebuilt game the mod links against: `python tools/prebuilt_game.py build E:/horizon-prebuilt`
-   (a release build), then build the mod with `HORIZON_LAUNCHER_DEVELOPER_SDK=E:\horizon-prebuilt` set and
-   `--version developer-<hash>`. Without that variable the launcher looks for a published SDK and says
-   "The mod tools … aren't ready yet".
-
-### What the developer route really needs (learned 2026-11-24)
-
-- `developer-install` also wants `horizon-prepare.exe`, `horizon-server.exe` (built separately: `--bin`
-  narrows every `-p`), `exporters/` and `target/fast/horizon-wasm-std.wasm`; it fails listing them.
-- The prebuilt game must be built with the **windows-gnu** toolchain at `tools/ci/rust-version`
-  (1.99.1), as Horizon's CI does: `rustup toolchain install 1.99.1-x86_64-pc-windows-gnu`, MinGW gcc
-  from MSYS2 (`pacman -S mingw-w64-x86_64-gcc`, then `C:\msys64\mingw64in` first on PATH), and
-  `RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu CARGO_BUILD_JOBS=8 python tools/prebuilt_game.py build E:/horizon-prebuilt-<commit>`
-  into a new, empty folder. MSVC links fail (unresolved game symbols); rustc may crash with 16 jobs.
-- `prebuilt_game.py` builds `git archive HEAD`, not the working tree; its own two local workarounds
-  (only needed with Cargo ≥ 1.100, harmless otherwise, never committed): drop `+ " -D warnings"` from
-  `RUSTFLAGS`, and read the build-script output from `run/stdout` when `output` is missing.
-- The launcher fetches the pinned commit's source from GitHub. For a local commit, fill its cache:
-  `git -c core.autocrlf=false -c core.eol=lf archive --format=tar <sha> | tar -x -C %APPDATA%\horizon-launcher
-ative\source\<sha>`
-  plus a `.horizon-revision` file holding the sha (unpack into a temp folder, then rename).
-- Build: `HORIZON_LAUNCHER_DEVELOPER_SDK=E:\horizon-prebuilt-<commit>` and
-  `horizon-launcher native-build <mod> --instance ringworld-dev --version developer-<hash>` (~45 s).
-- Every OVERWRITE mixin pins `fingerprint = "<sha256 of the target function's span>"`. Put 64 zeros,
-  build, and copy the `got …` value from the E_FINGERPRINT error (one row per build). Re-pin after
-  any engine change that touches a target.
-- A mixin copy of a lower-crate replaceable function takes its file's imports: the target's module must
-  import only public items (why `coordinate_map_for` moved to `worldgen::coordinate_map`).
-- Play: the game refuses resources not registered by the launcher, so start it with
-  `horizon-launcher play --instance ringworld-dev --world NAME --creative --arg --seed --arg 12345 --arg --control`,
-  then drive it with `E:\horizon	argetast\horizon-ctl.exe` (status, command, blocks, screenshot…).
-
-### World creation route (TODO §4, 2026-12-03)
+### How a world becomes a ring
 
 - **World type:** data-pack preset `data/ringworld/worldgen/world_preset/ringworld.json`, listed first through
-  the `minecraft:normal` world-preset tag. Horizon writes the chosen data-pack preset into
-  `<world>/data/minecraft/world_gen_settings.dat` (`horizon:world_preset`); `src/preset.rs` reads it (and a
-  dedicated server's `server.properties` `level-type`). The `ring-default-preset` HEAD mixin on
-  `drain_native_title_request` selects Ringworld once per visit to Create New World and hands the biome
-  registry and the game's data folder to `create::catalog` (`registry_entries` is world-only, so the title
-  screen can't ask the API).
+  the `minecraft:normal` world-preset tag. Horizon writes the chosen preset into
+  `<world>/data/minecraft/world_gen_settings.dat` (`horizon:world_preset`); `src/preset.rs` reads it, or a
+  dedicated server's `level-type` in `server.properties`. The `ring-default-preset` mixin selects Ringworld once per visit
+  to Create New World and hands the biome registry and the game's data folder to `create::catalog`.
 - **Options screen:** `register_preset_editors` → Horizon's `world_preset_editor` (Done/Cancel in the bottom
-  33 px); `src/create/screen.rs` draws the Ring / Spawn biomes / Spawn structures tabs. Options travel as
-  properties text under `ringworld:options` in the Overworld stem and are saved at creation to
-  `<world>/horizon-mod-data/ringworld/options.properties` (only non-default boxes are written).
-- **Driving it:** GUI 533×300 — title Singleplayer (267,133), Create New World (346,258), World tab
-  (268,10), Customize (347,55), editor tabs (164/267/368, 16), editor Done (187,282), Create (188,283).
-  `horizon-ctl scroll-at X Y AMOUNT` (positive = up). Saves: `%APPDATA%\horizon\instances\ringworld-dev\saves`;
-  remove test worlds with `horizon-launcher worlds delete --instance ringworld-dev "<name>"`.
-- **Unit tests without the SDK slices:** back up `Cargo.toml`/`Cargo.lock`, point `horizon-mod-api` at
-  `E:/horizon/crates/horizon-mod-api`, run
-  `CARGO_TARGET_DIR=E:/horizon-builds/mod-test RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-msvc cargo test --lib`,
-  then restore both files and delete `E:/horizon-builds/mod-test`.
-- Mixin helpers may not carry doc comments or attributes (`E_INVALID_HELPER`): use `//` comments.
+  33 px); `src/create/screen.rs` draws the tabs. Options travel as properties text under `ringworld:options` in the
+  Overworld stem and are saved at creation to `<world>/horizon-mod-data/ringworld/options.properties`.
+- A world with only the older `settings.properties` (before 2026-12-03) is refused (`src/mixins/refuse_old*.rs`).
 
-### State on 2026-11-26
+### A dedicated server for tests
 
-| What | Where |
-|---|---|
-| Dev engine | `E:\horizon`, branch `ringworld/dev` = `85b1acdfa7` (2026-12-03: `59bc547` + `ringworld/chunk-shaper` `4c49240ed8`, which adds `ChunkShaper::keeps_piece`; not pushed). Worktrees: `E:\horizon-pl` periodic-levels, `E:\horizon-cm` coordinate-map, `E:\horizon-cs` chunk-shaper |
-| Installed | `developer-03d1b3d1788f3ce5bcf0643fa7cfbe60467ec00ed77302971e3c067e31639dbb` (native `native-85b1acd-281f0a7da7f3`) in `ringworld-dev` (an allow rule in `.claude/settings.local.json` lets the agent run the exact `developer-install` command) |
-| Prebuilt game | `E:\horizon-builds\prebuilt-85b1acd` (see \"Faster prebuilt builds\" below); the patched `prebuilt_game.py` copy lives in the session scratchpad (`prebuilt/`) |
-| Open issues | none blocking; far-terrain panels, seam structures and new-world far-terrain speed fixed 2026-11-26 (mod `3e9707d`). The engine now fixes the seam requests and the density-step bleed itself (periodic-levels, far-lattice); the mod keeps the void skip |
-| Test worlds | `LoopTest` (seed 12345, explored before the seam work) and `SeamTest2` (seed 4242) and `WallTest4` (seed 9090, ready in 11 s; seam and rims checked) and `FlashTest*` (seed 31337, the panel repro) in `ringworld-dev`; screenshots `E:\pr-ready-logs\loop\` |
+`E:\horizon-builds\server\ring` is one (8192 × 192, seed 4242), bound to 127.0.0.1:25599 in offline mode, with
+`horizon-lod-distance = 512`. Run it with the build's own `horizon-server.exe --dir E:\horizon-builds\server\ring run`
+(`cmd "…"`, `status`, `stop`), and join with `SKIP=<server pid> bash tools/play.sh <version> --server 127.0.0.1:25599`. The
+engine it runs is the built game itself, with `--dedicated`. The launcher's `native-build … --server-output DIR` needs a
+dedicated-server SDK, which nightlies publish and our local prebuilt doesn't have.
 
-### Faster prebuilt builds (2026-11-25)
+## Moving the pin
 
-`E:\horizon-builds` is in Malwarebytes' allow list (as are `E:\horizon`, `~\.cargo`, `~\.rustup` and
-`C:\msys64\mingw64\bin`; the launcher's folder deliberately isn't). Build the prebuilt game there, from a
-copy of `tools/prebuilt_game.py` with `ROOT` pinned to `Path("E:/horizon")`, the two workarounds above, and
-`-Zthreads=8` added to its `rustflags`:
+To a **nightly**: change `[native] horizon` (and the API in `Cargo.toml` with `cargo horizon-mod update`), re-read every mixin
+target at the new commit, re-pin the fingerprints, run the unit tests and build with `ENGINE=nightly-…`.
 
-```bash
-export PATH="/c/msys64/mingw64/bin:$PATH" RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu \
-  CARGO_BUILD_JOBS=12 CARGO_TARGET_DIR=E:/horizon-builds/prebuilt-root RUSTC_BOOTSTRAP=1 \
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-python -I <copy>/prebuilt_game.py build E:/horizon-builds/prebuilt-<commit>
-```
+To a **commit of main** without a nightly (how `0775370` was made; needs s&box closed, ~1.5 h):
 
-The release profile's `codegen-units = 1` kept LLVM on one core for the big crates; 16 units cost the
-dev build a few percent of speed in game. Times: full rebuild 16 min 10 s, incremental 14 min 16 s
-(was 20–24 min), nearly all of it `horizon-client`. Game binaries 4–6 min, mod build ~40 s. Moving the
-target folder made cargo reuse build scripts with the old path baked in: delete the workspace crates'
-folders under `release/build` after any move.
+1. In `E:\horizon`: a branch at that commit, clean. `E:\horizon-builds\build-dev3.sh` builds the game, tools, `horizon-ctl`,
+   wasm-std, exporters (JDK 25 on PATH) and the prebuilt SDK: about 55 min, then 35 min. Change its commit names first.
+2. The prebuilt game must be built with the **windows-gnu** toolchain at `tools/ci/rust-version` (1.99.1) and MinGW gcc from
+   MSYS2 (`C:\msys64\mingw64\bin` first on PATH), into a new, empty folder in `E:\horizon-builds`, with a patched copy of
+   `tools/prebuilt_game.py`: `ROOT` pinned to `E:/horizon`, `-Zthreads=8`, no `-D warnings`, and the build-script output read
+   from `run/stdout` when `output` is missing. `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` makes it much faster. It builds
+   `git archive HEAD`, not the working tree. Moving the target folder makes cargo reuse build scripts with the old path in
+   them: delete the workspace crates' folders under `release/build` after any move.
+3. Minecraft's files, if the version changed: `horizon-prepare --prepare --root E:/horizon --version-json … --client-jar …
+   --server-jar … --libraries-dir … --assets-dir …` (from `mc-26.4.1`), then `compile-exporters`, then copy the printed folder
+   into `exporters/`.
+4. `horizon-launcher developer-install E:\horizon --program E:\horizon\target\fast\horizon-client.exe --trust-unsigned`. From
+   PowerShell it returns at once and goes on in the background: wait for `horizon-launcher.exe` to end. Then
+   `horizon-launcher prepare --minecraft E:\horizon-builds\mc-26.4.1 --version developer-<hash>`.
+5. For a commit GitHub doesn't have, fill the launcher's source cache: `git -c core.autocrlf=false -c core.eol=lf archive
+   --format=tar <sha>` unpacked into `%APPDATA%\horizon-launcher\native\source\<sha>`, plus a `.horizon-revision` file holding
+   the sha.
+6. New `ENGINE` and `SDK` defaults in `tools/build.sh`.
 
 ## Upstream changes (horizon-rust/horizon)
 
-Horizon is on GitLab since December 2026 (`gitlab.com/horizon-rust/horizon`, project id 89912221); use
-`glab` (`C:\Program Files\glab\glab.exe`, signed in as Joey-Einerhand, git credentials through it), never
-`gh`. `E:\horizon` (and `D:\Code\GitAndGithub\horizon`) have `origin` = GitLab; our branches push to the
-GitLab fork, remote `gl` = `gitlab.com/Joey-Einerhand/horizon` (project id 89992218). The old `fork` remote
-is the GitHub fork, kept for history. Migrated MRs keep their source branch inside the upstream project
-(`github/fork/Joey-Einerhand/...`), where we can't push: such an MR is replaced by a new one from `gl`.
-Open an MR with `glab api -X POST projects/89992218/merge_requests --input <json>` (`target_project_id`
-89912221, `allow_collaboration` true); labels can't be set by us.
+Horizon's upstream is GitHub again for our work (`github.com/horizon-rust/horizon`; moved back 2026-12-10).
+GitLab (`gitlab.com/horizon-rust/horizon`, project 89912221) mirrors the same `main` and is where `origin`
+points in `E:\horizon`; fetching from either is fine. Our branches push to the GitHub fork, remote `fork` =
+`github.com/Joey-Einerhand/horizon`, and PRs are opened with `gh pr create -R horizon-rust/horizon --head
+Joey-Einerhand:<branch>`. GitHub and GitLab numbers overlap: a `#N`/`!N` copied from GitLab must be remapped
+or written as a full GitLab URL. The GitLab fork (remote `gl`, project 89992218) and `glab` stay for the old
+MRs' history.
 
-Status and texts: `docs/upstream/README.md`. Rules from Horizon's CONTRIBUTING/AGENTS:
+Status and texts: `docs/upstream/SUBMIT.md`. Rules from Horizon's CONTRIBUTING/AGENTS:
 
 1. Open an issue (or use one), comment `🤖 Agent: /claim`. A proposal (`proposal(...)`) is not claimed.
 2. One change per branch off `origin/main`, under ~3000 lines. Titles `kind(area): what changes`
    (`extra(mods,…)` for mod API additions).
-3. Run `python3 tools/pr_ready.py --base origin/main` and paste its block in the PR's Self-check. Run it in WSL:
-   `export PATH="$HOME/bin:$HOME/.cargo/bin:$PATH"; mold -run python3 tools/pr_ready.py --base origin/main`.
+3. Run `python tools/pr_ready.py --base origin/main` and paste its block in the PR's Self-check. A Windows run
+   (`tools/pr-ready.sh <worktree suffix …>` in Git Bash, one `E:\horizon-<suffix>` worktree at a time, logs in
+   `E:\horizon-builds\pr-logs\<suffix>.txt`; the worktrees of the merged PRs are gone, make a new one per branch) gets through rustfmt, clippy and the Python checks, but its workspace
+   and doc tests can't link (rule 8). The full block needs Linux: `MSYS_NO_PATHCONV=1 wsl.exe -d horizon-build -e bash
+   /mnt/d/Code/GitAndGithub/Horizon-Ringworld/tools/pr-ready-wsl.sh <branch names>` runs the branches one after
+   another in `~/horizon` (one shared target dir, `CARGO_BUILD_JOBS=3`, `CARGO_INCREMENTAL=0`; the incremental
+   cache was 27 GB of a 56 GB target). The distro's disk is on E: (NVMe) and capped at 250 GB;
+   on D: (the old `Ubuntu`) the slow disk left WSL too busy to answer. At 6 jobs the
+   workspace test links (~3 GB each) filled WSL's 22 GB and the VM stopped answering; at 3 jobs it held 4–7 GB.
    Never export `RUSTFLAGS`: it replaces Horizon's `-Zthreads=8` config and leaks into Python tests that run
-   cargo outside the repo (where `-Z` is refused), failing them. `mold -run` only swaps the linker.
-   Set `CARGO_BUILD_JOBS=6`: every `mold` link of a test binary holds ~3 GB, and 16 at once overran WSL's 24 GB
-   (load 100+, the VM stopped answering). The PC has 32 GB and Windows keeps ~10 GB, so don't build the mod on
-   Windows while a check runs in WSL. A hung VM: `wsl --shutdown` (the repo on its disk survives).
-   Failures that also occur on `main` are pre-existing: say so in the PR with the evidence.
+   cargo outside the repo (where `-Z` is refused), failing them.
+   Failures that also occur on `main` are pre-existing: say so in the PR with the evidence. Compare on `main`
+   in a checkout that has the prepared data (`.local/horizon-client/<version>`, copied into `~/horizon`): the skin
+   GPU and plant-survive tests fail with it and pass without. Before pushing an engine branch, also check:
+   - `python tools/ci/format_scan.py`, not only `cargo fmt`. It formats the derived gameplay modules, which
+     `cargo fmt` doesn't reach.
+   - No CRLF: Windows Python's text-mode writes turn LF files into CRLF. Write bytes, or check
+     `git diff --stat` for whole-file rewrites.
+   - `launcher/Cargo.lock` follows any new dependency of a crate the launcher uses (`horizon-world`):
+     `cd launcher && cargo metadata --locked`.
+   - Each new `#[ignore = "daily"]` test needs a row in `tools/ci/ignored-tests/daily-*.txt`.
+   - Never `git checkout -B` a branch that another worktree has checked out. Its index goes stale.
 4. Push to the fork (`git push gl <branch>`), open a draft MR (`Fixes #N`, template filled, "Allow commits from members"), mark it ready
    once the block is in. Never rebase or force-push after a maintainer pushes; `git merge origin/main` instead.
 5. Agent posts start with `🤖 Agent:`; PR bodies end with `🤖 Agent: <model> via <tool>: <what>`. No
@@ -183,11 +142,16 @@ Status and texts: `docs/upstream/README.md`. Rules from Horizon's CONTRIBUTING/A
 7. CI on a fork's MR runs once a maintainer has read the change.
 8. Checking several engine worktrees on Windows: give each its own `CARGO_TARGET_DIR`. A shared one let cargo
    reuse another worktree's `horizon-core` and report errors that weren't there (2026-12-07).
+   A full pr_ready leaves 20–50 GB in its target dir: delete a branch's target dir once its run is done. On
+   2026-12-07 four of them filled E: to 0 bytes.
+   On Windows the workspace and doc tests don't link (MSVC refuses the unresolved `__horizon_mod_hooks`
+   that Linux linkers accept), so a Windows pr_ready fails those steps on every branch.
 
 ## Safety notes
 
 - Never `git worktree remove --force` a worktree that holds a junction: it deletes the junction's target.
   Copy data into worktrees instead of linking (it happened once to `horizon\.local`).
 - `play-offline.bat` / `.ps1` in the Horizon checkout are the user's untracked files: never commit them.
-- Engine pushes go to GitLab (`git push gl <branch>`), authenticated through `glab`; `gh` is only for the
-  mod's own GitHub repository.
+- Engine pushes go to the GitHub fork, authenticated through `gh`:
+  `git -c credential.helper= -c "credential.helper=!'/c/Program Files/GitHub CLI/gh.exe' auth git-credential" push fork <branch>`,
+  with `GIT_TERMINAL_PROMPT=0` so a failure doesn't hang on a prompt.
