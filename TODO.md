@@ -106,7 +106,8 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       blocks wide; and what they built past the seam, on every lap (`src/ring/laps.rs`). The second works round an
       engine bug: `Streaming::set_alias` at level open sets the alias before `begin_plan_update` compares it, so
       `lod_alias` stays empty and far terrain past the seam came without saved builds. Reported 2026-12-23 as
-      [#27408](https://github.com/horizon-rust/horizon/issues/27408).
+      [#27408](https://github.com/horizon-rust/horizon/issues/27408), fixed in
+      [PR #27503](https://github.com/horizon-rust/horizon/pull/27503); once the pin has it, the workaround can go.
 - [x] A real dedicated server (2026-12-23): `level-type=ringworld:ringworld` with the sizes of `config/ringworld.properties`
       made an 8192 × 192 ring, and a player who joined saw it overhead with `horizon-lod-distance` 512. An old ring is
       refused there too. `docs/DEVELOPMENT.md` says how to run one.
