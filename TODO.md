@@ -348,7 +348,7 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
 ### 5.1 Companion mod `ringworld-teleports` (separate mod, needs `ringworld`)
 Done 2026-12-23, in its own repository beside this one; its README says how it plays.
 
-- [x] `receiver_pad`: thin sci-fi pad, glowing cyan inlay, indestructible; **one per biome** on a small landmark (ocean:
+- [x] `receiver_pad`: sci-fi pad level with the floor, glowing cyan inlay, indestructible; **one per biome** on a small landmark (ocean:
       floating platform; cave biome: chamber with a shaft). Right-click gives a disc linked to it. All 36 of a Small
       ring were built and gave a disc.
 - [x] `transmitter_pad`: amber inlay, mineable, one disc slot. Standing on a linked one charges 1.5 s, then teleports
@@ -365,8 +365,9 @@ Done 2026-12-23, in its own repository beside this one; its README says how it p
 - [x] Telescope block: camera locked to it, mouse aims, scroll zooms to 1°; ray-cast against the ring's heightfield; open
       sky needed. Holding still surveys a spot and adds its structures to the atlas as automatic markers. Its own
       advancements, model, sounds, 11 unit tests. Also on a dedicated server.
-- [ ] The far side of a big ring stays coarse through it (16-block cells 5,000 blocks away): Horizon refines a zoomed view
-      at most 3 times (`MAX_ZOOM_BOOST`), and a mod can't raise it.
+- [x] The spot it rests on shows its real blocks, however far away: the server streams the chunks there in place of the
+      player's own (`set_view_center`), out to the render distance, within some 5 seconds for land nobody visited. Round
+      it is far terrain. The player is weightless meanwhile, since their own chunk isn't on their client.
 
 ### 5.3 Atlas follow-ups
 - [x] Automatic structure markers (2026-12-23, `src/atlas/found.rs`): added when a player first comes near (64
