@@ -122,6 +122,25 @@ fn clearance(id: &str) -> i32 {
     }
 }
 
+/// How far the first piece of a structure started in a chunk can reach along Z, from the chunk's first
+/// row: a start whose first piece touches a wall is dropped whole (`generator::clear_of_rims`).
+fn reach(id: &str) -> [i32; 2] {
+    match id.rsplit(':').next().unwrap_or(id) {
+        // One building, 58 blocks each way, set 29 back.
+        "monument" => [-29, 28],
+        // Turned any way round its corner or centre.
+        _ => [-24, 39],
+    }
+}
+
+/// Which of the centre rows leave a structure clear of the walls, `inside` being the first and last Z of
+/// the land between them. A ring too narrow for it on either gets both.
+fn clear_rows(id: &str, inside: [i32; 2]) -> [bool; 2] {
+    let [back, ahead] = reach(id);
+    let clear = ROWS.map(|row| row * 16 + back >= inside[0] && row * 16 + ahead <= inside[1]);
+    if clear == [false; 2] { [true; 2] } else { clear }
+}
+
 /// The chunks of a segment's core, nearest its centre first, clear of the seam.
 fn core_chunks(belt: &Belt, s: &Segment) -> Vec<i32> {
     let chunks = belt.circumference / 16;
@@ -139,11 +158,12 @@ fn fits(s: &Segment, biomes: &BTreeSet<String>) -> bool {
     biomes.contains(&s.biome) || s.cave.as_ref().is_some_and(|c| biomes.contains(c))
 }
 
-/// Plans a start for every ✓ structure.
+/// Plans a start for every ✓ structure, `inside` being the first and last Z between the walls.
 pub fn plan(
     belt: &Belt,
     structure_biomes: &BTreeMap<String, BTreeSet<String>>,
     opts: &RingOptions,
+    inside: [i32; 2],
     seed: i64,
 ) -> Plan {
     let chunks = belt.circumference / 16;
@@ -183,7 +203,7 @@ pub fn plan(
             plan.homeless.push(id.clone());
             continue;
         };
-        let Some((salt, chunk)) = find_salt(seed, id, chunks, x) else {
+        let Some((salt, chunk)) = find_salt(seed, id, chunks, x, clear_rows(id, inside)) else {
             plan.homeless.push(id.clone());
             continue;
         };
@@ -200,16 +220,17 @@ pub fn plan(
     plan
 }
 
-/// A salt whose one candidate per lap is chunk `x` (±1) on a centre row, with the other row's
-/// candidate well outside the band. Returns the salt and the chunk it gives.
-fn find_salt(seed: i64, id: &str, spacing: i32, x: i32) -> Option<(i32, [i32; 2])> {
+/// A salt whose one candidate per lap is chunk `x` (±1) on one of the centre rows in `on`, with the
+/// other row's candidate well outside the band. Returns the salt and the chunk it gives.
+fn find_salt(seed: i64, id: &str, spacing: i32, x: i32, on: [bool; 2]) -> Option<(i32, [i32; 2])> {
     let start = id.bytes().fold(0x2545_F491u32, |h, b| h.rotate_left(5) ^ b as u32);
     for k in 0..SALT_TRIES {
         let salt = start.wrapping_add(k) as i32;
         let rows = ROWS.map(|row| candidate(seed, salt, spacing, 0, row));
         for (i, c) in rows.iter().enumerate() {
             let other = rows[1 - i];
-            if (c[0] - x).abs() <= 1
+            if on[i]
+                && (c[0] - x).abs() <= 1
                 && c[1] == ROWS[i]
                 && (other[1] - ROWS[1 - i]).abs() >= OTHER_ROW_CLEAR
                 && other[1].abs() >= OTHER_ROW_CLEAR
@@ -270,19 +291,22 @@ mod tests {
         assert_eq!(r.next_int(16), 11);
     }
 
-    fn belt() -> (Belt, BTreeMap<String, BTreeSet<String>>) {
+    fn table() -> Vec<Entry> {
         let e = |biome: &str, t: f32, c: f32| Entry {
             biome: biome.into(),
             ranges: [[t - 0.1, t + 0.1], [-1.0, 1.0], [c - 0.1, c + 0.1], [-1.0, 1.0], [-1.0, 1.0]],
             depth: [0.0, 0.0],
             offset: 0.0,
         };
-        let table = vec![
+        vec![
             e("minecraft:plains", 0.0, 0.5),
             e("minecraft:desert", 0.8, 0.5),
             e("minecraft:ocean", 0.0, -0.5),
             e("minecraft:snowy_taiga", -0.8, 0.5),
-        ];
+        ]
+    }
+
+    fn belt() -> (Belt, BTreeMap<String, BTreeSet<String>>) {
         let set = |b: &[&str]| b.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
         let mut sb = BTreeMap::new();
         sb.insert("minecraft:village_plains".into(), set(&["minecraft:plains"]));
@@ -293,14 +317,14 @@ mod tests {
         sb.insert("minecraft:mineshaft".into(), set(&["minecraft:plains", "minecraft:desert", "minecraft:snowy_taiga"]));
         sb.insert("minecraft:pillager_outpost".into(), set(&["minecraft:plains", "minecraft:desert"]));
         sb.insert("minecraft:jungle_pyramid".into(), set(&["minecraft:jungle"]));
-        (Belt::plan(&table, &RingOptions::default(), 8192, 4), sb)
+        (Belt::plan(&table(), &RingOptions::default(), 8192, 4), sb)
     }
 
     #[test]
     fn every_always_structure_lands_on_its_chunk_in_a_fitting_core() {
         let (belt, sb) = belt();
         for seed in [0i64, 97, -31, 1 << 40] {
-            let plan = plan(&belt, &sb, &RingOptions::default(), seed);
+            let plan = plan(&belt, &sb, &RingOptions::default(), [-106, 105], seed);
             // Villages other than plains default to never; the jungle pyramid has no jungle.
             let ids: BTreeSet<&str> = plan.planned.iter().map(|p| p.structure.as_str()).collect();
             assert!(ids.contains("minecraft:village_plains"));
@@ -328,6 +352,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The three ring sizes: circumference, width.
+    const SIZES: [(i32, i32); 3] = [(8192, 128), (16384, 256), (32768, 512)];
+
+    /// Every planned start of `plan` is on its chunk, between the walls and clear of them.
+    fn check_clear(plan: &Plan, ring: &crate::ring::Ring, seed: i64) {
+        for p in &plan.planned {
+            let row = if p.chunk[1] == 0 { 0 } else { -1 };
+            assert_eq!(candidate(seed, p.salt, p.spacing, 0, row), p.chunk, "{p:?}");
+            assert!((0..ring.circumference).contains(&(p.chunk[0] * 16)), "{p:?}");
+            let [back, ahead] = reach(&p.structure);
+            let z = p.chunk[1] * 16;
+            assert!(ring.in_band(z) && ring.in_band(z + 15), "{p:?}");
+            assert!(
+                crate::generator::clear_of_rims(ring.interior(), z + back, z + ahead),
+                "{p:?} reaches a wall of {} x {}, seed {seed}",
+                ring.circumference,
+                ring.width
+            );
+        }
+    }
+
+    #[test]
+    fn planned_structures_stay_off_the_walls_at_every_size() {
+        let (_, mut sb) = belt();
+        sb.insert("minecraft:monument".into(), BTreeSet::from(["minecraft:ocean".to_owned()]));
+        let table = table();
+        for (circumference, width) in SIZES {
+            let ring = crate::ring::Ring::new(circumference, width, 213, 0).unwrap();
+            for seed in 0..if circumference > 16384 { 6 } else { 20i64 } {
+                let seed = seed * 7919 - 3;
+                let opts = RingOptions::default();
+                let belt = Belt::plan(&table, &opts, circumference, seed);
+                let plan = plan(&belt, &sb, &opts, ring.interior(), seed);
+                assert_eq!(plan.planned.len(), 7, "{:?}", plan.homeless);
+                check_clear(&plan, &ring, seed);
+            }
+        }
+    }
+
+    /// The same with the game's own biomes and structures, when `RINGWORLD_BIOME_PARAMETERS` points at
+    /// its `biome-parameters/overworld.json` (Mojang's data, so not in this repository).
+    #[test]
+    fn the_games_structures_stay_off_the_walls_at_every_size() {
+        let Ok(path) = std::env::var("RINGWORLD_BIOME_PARAMETERS") else { return };
+        let path = std::path::Path::new(&path);
+        let table = crate::belt::parse_table(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let sb = crate::create::catalog::read_structures(path.parent().unwrap().parent().unwrap());
+        assert!(sb.len() > 30, "{} structures", sb.len());
+        let opts = RingOptions::default();
+        let used = crate::belt::filtered(&table, &opts).unwrap_or(table);
+        std::thread::scope(|scope| {
+            for (circumference, width) in SIZES {
+                let (sb, used, opts) = (&sb, &used, &opts);
+                scope.spawn(move || {
+                    let ring = crate::ring::Ring::new(circumference, width, 213, 0).unwrap();
+                    for seed in 0..if circumference > 16384 { 3 } else { 10i64 } {
+                        let seed = seed * 7919 - 3;
+                        let belt = Belt::plan(used, opts, circumference, seed);
+                        let plan = plan(&belt, sb, opts, ring.interior(), seed);
+                        assert!(plan.planned.len() > 30, "{circumference} {seed}: {:?}", plan.homeless);
+                        check_clear(&plan, &ring, seed);
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn a_monument_takes_the_row_that_fits_a_narrow_ring() {
+        let inside = |width| crate::ring::Ring::new(8192, width, 213, 0).unwrap().interior();
+        assert_eq!(clear_rows("minecraft:monument", inside(128)), [true, false]);
+        assert_eq!(clear_rows("minecraft:monument", inside(256)), [true, true]);
+        assert_eq!(clear_rows("minecraft:igloo", inside(128)), [true, true]);
     }
 
     #[test]

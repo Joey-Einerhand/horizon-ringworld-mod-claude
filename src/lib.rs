@@ -73,7 +73,6 @@ impl Hooks for Mod {
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
         registrar.register_density_function_type(generator::CEILING, generator::BoundType::CEILING);
         registrar.register_density_function_type(generator::FLOOR, generator::BoundType::FLOOR);
-        registrar.register_density_function_type(generator::FADE, generator::BoundType::FADE);
         registrar.register_density_function_type(generator::FADE_DEPTH, generator::BoundType::FADE_DEPTH);
         registrar.register_density_function_type(belt::VALUE, belt::BeltType::VALUE);
         registrar.register_density_function_type(belt::WEIGHT, belt::BeltType::WEIGHT);
@@ -624,7 +623,7 @@ fn create_world_settings(host: &mut dyn ServerHost) -> state::World {
         let chosen = crate::preset::options_for(&config, options.as_deref());
         let seed = world_seed(host)?;
         let ring = Ring::new(chosen.circumference, chosen.width, chosen.wall_height, seed)?;
-        // The options it was made with (sizes, spawn biome, river…), fixed from now on.
+        // The options it was made with (sizes, spawn biome…), fixed from now on.
         let path = ConfigPath::new(crate::preset::OPTIONS_FILE).map_err(|e| RingError::new(format!("{e:?}")))?;
         host.world_data_files()
             .write(&path, chosen.encode().as_bytes())
@@ -675,30 +674,26 @@ fn world_seed(host: &dyn ServerHost) -> Result<i64, RingError> {
 
 /// An existing world's ring, from its saved files; none means the world is not a ring.
 fn load_world_settings(host: &mut dyn ServerHost) -> state::World {
-    let read = |name: &str| -> Result<Option<String>, String> {
-        let path = ConfigPath::new(name).map_err(|e| format!("{e:?}"))?;
-        match host.world_data_files().read(&path) {
-            Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|_| format!("{name}: not UTF-8")),
-            Err(mod_api::ConfigFileError::NotFound) => Ok(None),
-            Err(error) => Err(format!("could not read {name}: {error:?}")),
-        }
+    let name = crate::preset::OPTIONS_FILE;
+    let path = match ConfigPath::new(name) {
+        Ok(path) => path,
+        Err(error) => return state::World::Failed(format!("{error:?}")),
     };
-    let files = read(crate::preset::OPTIONS_FILE).and_then(|o| Ok((o, read(crate::preset::LEGACY_FILE)?)));
-    let (options, legacy) = match files {
-        Ok(files) => files,
-        Err(error) => return state::World::Failed(error),
+    let options = match host.world_data_files().read(&path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(_) => return state::World::Failed(format!("{name}: not UTF-8")),
+        },
+        Err(mod_api::ConfigFileError::NotFound) => return state::World::NotARing,
+        Err(error) => return state::World::Failed(format!("could not read {name}: {error:?}")),
     };
-    if options.is_none() && legacy.is_none() {
-        return state::World::NotARing;
-    }
     let seed = match world_seed(host) {
         Ok(seed) => seed,
         Err(error) => return state::World::Failed(error.to_string()),
     };
-    match crate::preset::saved_ring(options.as_deref(), legacy.as_deref(), seed) {
-        Some(Ok(ring)) => state::World::Ring(ring),
-        Some(Err(error)) => state::World::Failed(format!("saved ring: {error}")),
-        None => state::World::NotARing,
+    match crate::preset::saved_ring(&options, seed) {
+        Ok(ring) => state::World::Ring(ring),
+        Err(error) => state::World::Failed(format!("saved ring: {error}")),
     }
 }
 

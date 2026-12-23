@@ -25,7 +25,6 @@ They are fixed once the world is made.
 | Ring size | Default, 16384 × 256 blocks | Small 8192 × 128, Large 32768 × 512, or Custom |
 | Wall height | 213, its top at Y 148 | 128 to 376 blocks from the bottom of the world |
 | Spawn biome | Random | Any biome set to ✓ |
-| Ring river | Off | Has no effect yet |
 
 **Preview seed** shows the ring a seed gives before you make the world.
 

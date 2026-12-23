@@ -29,6 +29,40 @@ bindings = [
 ]
 
 
+# Rings in the format from before 2026-12-03 don't open (src/preset.rs): the title screen says why; and
+# for whatever opens a world without it, the first step that may write to a world and a dedicated
+# server's check before its own first write.
+[[native.mixin]]
+id = "ring-refuse-old-title"
+target = "horizon_client::game::world_session::Game<'_>::open_world_as"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/refuse_old_title.rs"
+bindings = [
+    { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+    { name = "folder", ty = "&str", value = "folder" },
+]
+
+[[native.mixin]]
+id = "ring-refuse-old"
+target = "horizon_client::game::world_loading::upgrade_world"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/refuse_old.rs"
+bindings = [
+    { name = "world", ty = "&std::path::Path", value = "save_root" },
+]
+
+[[native.mixin]]
+id = "ring-refuse-old-server"
+target = "horizon_client::game::dedicated::missing_mods::Game<'_>::check_missing_mods"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/refuse_old.rs"
+bindings = [
+    { name = "world", ty = "&std::path::Path", value = "dir" },
+]
+
 # Create New World opens on the Ringworld world type (data/ringworld/worldgen/world_preset/ringworld.json,
 # listed in the minecraft:normal world-preset tag). The title lives below the game crate, so this runs at
 # the head of the title's per-frame request drain and picks the preset once per visit (src/mixins/default_preset.rs).

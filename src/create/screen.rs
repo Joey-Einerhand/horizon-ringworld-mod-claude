@@ -56,7 +56,6 @@ enum Hit {
     Size(Size),
     Slider(Slider),
     Spawn,
-    River,
     Reset,
     Preview,
     /// A biome's or structure's box (or its name).
@@ -215,9 +214,8 @@ impl Layout {
                     v.push((self.slider(s), Hit::Slider(s)));
                 }
                 v.push((self.row(4), Hit::Spawn));
-                v.push((self.row(5), Hit::River));
-                v.push((self.row(6), Hit::Reset));
-                v.push((self.row(7), Hit::Preview));
+                v.push((self.row(5), Hit::Reset));
+                v.push((self.row(6), Hit::Preview));
             }
             Tab::Biomes | Tab::Structures => {
                 let kind = if tab == Tab::Biomes { Kind::Biome } else { Kind::Structure };
@@ -638,10 +636,6 @@ fn tooltip(o: &RingOptions, cat: &Catalog, hit: &Hit) -> Vec<String> {
             "Where new players start: a random spot, or in a chosen biome.".to_owned(),
             "Default: Random".to_owned(),
         ],
-        Hit::River => vec![
-            "One river running all the way round the band.".to_owned(),
-            "Default: OFF".to_owned(),
-        ],
         Hit::Reset => vec!["Put every option back to its default.".to_owned()],
         Hit::Preview => vec![
             "Draws the ring this seed and these options make, without making the world.".to_owned(),
@@ -733,7 +727,7 @@ fn draw_ring(draw: &mut dyn DrawContext, l: &Layout, e: &Editor, cat: &Catalog, 
         let lw = draw.text_width(&label);
         draw.text(&label, [(r[0] + (r[2] - lw) / 2.0).round(), r[1] + 6.0], if enabled { WHITE } else { GREY }, true);
     }
-    // Spawn biome, ring river, reset.
+    // Spawn biome, reset, preview.
     let spawn = format!(
         "Spawn biome: {}",
         o.spawn_biome.as_deref().map_or("Random".to_owned(), options::pretty)
@@ -741,18 +735,15 @@ fn draw_ring(draw: &mut dyn DrawContext, l: &Layout, e: &Editor, cat: &Catalog, 
     let r4 = l.row(4);
     let _ = draw.widget_button(r4, &Text::literal(spawn), true, inside(r4, mouse) && e.dropdown.is_none());
     let r5 = l.row(5);
-    let river = format!("Ring river: {}", if o.ring_river { "ON" } else { "OFF" });
-    let _ = draw.widget_button(r5, &Text::literal(river), true, inside(r5, mouse) && e.dropdown.is_none());
-    let r6 = l.row(6);
     let _ = draw.widget_button(
-        r6,
+        r5,
         &Text::literal("Reset to defaults"),
         *o != RingOptions::default(),
-        inside(r6, mouse) && e.dropdown.is_none(),
+        inside(r5, mouse) && e.dropdown.is_none(),
     );
 
-    let r7 = l.row(7);
-    let _ = draw.widget_button(r7, &Text::literal("Preview seed"), true, inside(r7, mouse) && e.dropdown.is_none());
+    let r6 = l.row(6);
+    let _ = draw.widget_button(r6, &Text::literal("Preview seed"), true, inside(r6, mouse) && e.dropdown.is_none());
 
     let guaranteed = cat.biomes.iter().filter(|b| o.effective_biome(b) == Tri::Always).count();
     super::preview::draw(draw, l.right, l.top, l.h - 36.0, o, guaranteed);
@@ -947,7 +938,6 @@ pub fn mouse_pressed(host: &dyn ClientHost, id: &str, rect: [f32; 4], at: [f32; 
                 let current = entries.iter().position(|x| *x == e.opts.spawn_biome).unwrap_or(0);
                 e.dropdown = Some(current.saturating_sub(visible / 2).min(entries.len().saturating_sub(visible)));
             }
-            Hit::River => e.opts.ring_river = !e.opts.ring_river,
             Hit::Reset => e.opts = RingOptions::default(),
             Hit::Preview => e.preview = Some(PreviewView::new()),
         }

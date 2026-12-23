@@ -77,28 +77,27 @@ pub fn options_for(
 
 /// Where a ring world keeps the options it was made with, its sizes among them.
 pub const OPTIONS_FILE: &str = "options.properties";
-/// Where worlds made before `OPTIONS_FILE` kept their sizes.
-pub const LEGACY_FILE: &str = "settings.properties";
+/// Where rings made before 2026-12-03 kept their sizes. They are no longer supported ([`refusal`]).
+const OLD_FILE: &str = "settings.properties";
 
-/// The ring a world's saved files describe, with `seed` its world seed: from its `OPTIONS_FILE`
-/// text, else its `LEGACY_FILE` text. `None`: neither, so not a ring.
-pub fn saved_ring(
-    options: Option<&str>,
-    legacy: Option<&str>,
-    seed: i64,
-) -> Option<Result<crate::ring::Ring, crate::ring::RingError>> {
-    use crate::ring::{Ring, RingError};
-    if let Some(text) = options {
-        let o = crate::create::options::RingOptions::decode(text);
-        return Some(Ring::new(o.circumference, o.width, o.wall_height, seed));
-    }
-    let map = crate::ring::properties::parse(legacy?);
-    let int = |key: &str| {
-        map.get(key)
-            .and_then(|v| v.parse::<i32>().ok())
-            .ok_or_else(|| RingError::new(format!("{LEGACY_FILE}: no {key}")))
-    };
-    Some((|| Ring::new(int("circumference")?, int("width")?, int("wallHeight")?, seed))())
+/// The ring a world's `OPTIONS_FILE` text describes, with `seed` its world seed.
+pub fn saved_ring(options: &str, seed: i64) -> Result<crate::ring::Ring, crate::ring::RingError> {
+    let o = crate::create::options::RingOptions::decode(options);
+    crate::ring::Ring::new(o.circumference, o.width, o.wall_height, seed)
+}
+
+/// Why the world in `world_root` must not open: it is a ring in the format from before
+/// 2026-12-03, and would open (and be saved) as a vanilla world. Asked by the `ring-refuse-old`
+/// mixins before the game writes anything to the world.
+pub fn refusal(world_root: &Path) -> Option<String> {
+    let dir = world_root.join("horizon-mod-data").join(crate::MOD_ID);
+    (dir.join(OLD_FILE).is_file() && !dir.join(OPTIONS_FILE).is_file()).then(|| {
+        let world = world_root.file_name().unwrap_or_default().to_string_lossy();
+        format!(
+            "Failed to load world \"{world}\": it was made with an early version of Ringworld (before 3 \
+             December 2026) that is no longer supported. Nothing in the world was changed."
+        )
+    })
 }
 
 #[cfg(test)]
@@ -108,18 +107,20 @@ mod tests {
     #[test]
     fn saved_rings() {
         let o = crate::create::options::RingOptions::default().encode();
-        let r = saved_ring(Some(&o), None, 5).unwrap().unwrap();
+        let r = saved_ring(&o, 5).unwrap();
         assert_eq!((r.circumference, r.width, r.wall_height, r.seed), (16384, 256, 213, 5));
-        let legacy = "format=2
-width=192
-circumference=8192
-seed=1
-wallHeight=160
-";
-        let r = saved_ring(None, Some(legacy), 5).unwrap().unwrap();
-        assert_eq!((r.circumference, r.width, r.wall_height), (8192, 192, 160));
-        assert!(saved_ring(None, Some("width=192
-"), 5).unwrap().is_err());
-        assert!(saved_ring(None, None, 5).is_none());
+    }
+
+    #[test]
+    fn only_rings_in_the_old_format_are_refused() {
+        let world = std::env::temp_dir().join(format!("ringworld-old-{}", std::process::id()));
+        let dir = world.join("horizon-mod-data").join(crate::MOD_ID);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(refusal(&world), None, "a vanilla world");
+        std::fs::write(dir.join(OLD_FILE), "circumference=8192").unwrap();
+        assert!(refusal(&world).unwrap().contains("no longer supported"));
+        std::fs::write(dir.join(OPTIONS_FILE), "").unwrap();
+        assert_eq!(refusal(&world), None, "a ring in today's format");
+        std::fs::remove_dir_all(&world).unwrap();
     }
 }
