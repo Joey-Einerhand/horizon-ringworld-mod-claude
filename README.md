@@ -110,7 +110,7 @@ That is how Horizon works for every world.
 
 ## For mod authors
 
-A mod that lists `ringworld` under `[dependencies]` in its `horizon-mod.toml` can call [`mod_ringworld::api`](src/api.rs): the
+A mod that lists `ringworld` under `[dependencies]` in its `horizon-mod.toml` can call [`ringworld::api`](src/api.rs): the
 ring's measures, its biome segments, the structures it knows (and surveying for more), and markers on a player's atlas.
 
 ## More

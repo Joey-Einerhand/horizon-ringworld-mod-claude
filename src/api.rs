@@ -1,6 +1,6 @@
 //! For companion mods: what this mod knows of the ring, and markers on the atlas. A mod that lists
 //! `ringworld` under `[dependencies]` in its `horizon-mod.toml` calls these as
-//! `mod_ringworld::api::…`. Only this module is meant for other mods; the rest changes freely.
+//! `ringworld::api::…`. Only this module is meant for other mods; the rest changes freely.
 //!
 //! X always wraps: any lap's X may be passed in, and what comes back is in `0..circumference`.
 //! Functions with `client` in their name are for the client's thread, the others for the server's.
