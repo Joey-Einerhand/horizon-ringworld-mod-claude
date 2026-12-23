@@ -3,6 +3,18 @@
 
 use std::collections::BTreeMap;
 
+/// `text` with `key` set to `value` on its own line (the last one, where it is written twice), or
+/// added at the end; every other line stays as it was. Both are plain words, needing no escapes.
+pub fn with(text: &str, key: &str, value: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let line = format!("{key}={value}");
+    match lines.iter().rposition(|l| parse(l).contains_key(key)) {
+        Some(at) => lines[at] = line,
+        None => lines.push(line),
+    }
+    lines.join("\n") + "\n"
+}
+
 /// The entries of `text`; a later key wins.
 pub fn parse(text: &str) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();

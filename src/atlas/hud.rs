@@ -72,7 +72,7 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext) {
     let (bearing, blocks) = heading(camera.position, marker.pos, ring.circumference as i32);
     let mid = (draw.size()[0] / 2.0).floor();
     // Under the boss bars, when there are any.
-    let top = host.hud_layer_bounds(LAYER).map_or(4.0, |r| (r[1].max(r[3]) + 4.0).max(4.0));
+    let top = host.hud_layer_bounds(LAYER).map_or(4.0, |[_, y, _, h]| y + h + 4.0);
     let left = mid - (STRIP_W / 2.0).floor();
     let at = |angle: f32| mid + offset(angle, camera.yaw) / SPAN * STRIP_W;
     let shown = |angle: f32| offset(angle, camera.yaw).abs() < SPAN / 2.0 - 4.0;

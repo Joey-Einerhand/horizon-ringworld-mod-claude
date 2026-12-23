@@ -15,7 +15,7 @@ use mod_api::{
     RegisterConfigsEvent, Registrar, RegistrationContext, RunModCommandEvent, ServerHost,
     ServerStartedEvent, ServerStoppedEvent, ServerTickEvent, ServerTickPhase, StateConstraint,
     StatePredicate, Tag, Text, PresetEditor, RegisterPresetEditorsEvent,
-    ClientPlayerLoggingOutEvent, GuiLayerPostEvent, LivingDeathPostEvent, CommandArgumentValue, ServerStoppingEvent, WorldSavedEvent,
+    ClientPlayerLoggingOutEvent, GuiLayerPostEvent, LivingDeathPostEvent, SettingChangedEvent, CommandArgumentValue, ServerStoppingEvent, WorldSavedEvent,
 };
 
 pub mod advancements;
@@ -203,7 +203,12 @@ impl Hooks for Mod {
         atlas::client::left();
     }
 
+    fn setting_changed(&self, host: &mut dyn ClientHost, event: &mut SettingChangedEvent<'_>) {
+        settings::changed(host, event.key);
+    }
+
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
+        settings::sync(host);
         atlas::client::CLIENT.tick(host);
     }
 

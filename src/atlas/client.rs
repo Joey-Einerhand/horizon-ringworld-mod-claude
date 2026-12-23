@@ -52,7 +52,7 @@ enum Drag {
 
 /// The LOD Detail setting, 1 to 3: each step halves the block cells the map draws at every zoom
 /// level (and draws its columns finer), at the cost of more to sample and draw.
-static LOD_DETAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+pub static LOD_DETAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 
 fn lod_detail() -> i32 {
     LOD_DETAIL.load(std::sync::atomic::Ordering::Relaxed).clamp(1, 3) as i32
@@ -502,7 +502,7 @@ impl Client {
                 }
                 return Flow::Cancel;
             }
-            if button == 0 && !s.confirming && s.merge.is_none() && toggle_hit(s.width, s.height, at) {
+            if button == 0 && !s.confirming && s.merge.is_none() && toggle_hit(host, s.width, s.height, at) {
                 return Flow::Cancel;
             }
             if button == 0 && !s.confirming && s.merge.is_none() && chip_hit(s.width, s.height, at) {
@@ -555,6 +555,7 @@ impl Client {
                 return Flow::Cancel;
             }
             if button == 0 && s.drag == Some(Drag::Lod) {
+                crate::settings::keep(host);
                 s.drag = None;
                 return Flow::Cancel;
             }
@@ -860,9 +861,9 @@ fn facing(ring: &Ring, cam: &Camera, spin: f32, x: f32) -> bool {
 }
 
 /// What the screen's corner checkboxes show.
-static SHOW_MARKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-static SHOW_PLAYER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-static SHOW_BIOMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub static SHOW_MARKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub static SHOW_PLAYER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub static SHOW_BIOMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// The kinds of structure hidden: a bit for each of `found::KINDS`.
 static HIDDEN_KINDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -961,11 +962,12 @@ fn draw_toggles(draw: &mut dyn DrawContext, w: f32, h: f32, mouse: [f32; 2]) {
 }
 
 /// A click on a corner checkbox (its box or label) flips it.
-fn toggle_hit(w: f32, h: f32, at: [f32; 2]) -> bool {
+fn toggle_hit(host: &dyn ClientHost, w: f32, h: f32, at: [f32; 2]) -> bool {
     use std::sync::atomic::Ordering;
     for (r, _, flag) in toggle_rects(w, h) {
         if icons::inside(toggle_area(r), at) {
             flag.fetch_xor(true, Ordering::Relaxed);
+            crate::settings::keep(host);
             return true;
         }
     }
