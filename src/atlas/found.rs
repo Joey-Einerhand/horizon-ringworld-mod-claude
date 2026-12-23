@@ -65,15 +65,20 @@ pub fn kind_of_style(style: Style) -> usize {
 /// A start's marker id: the same for everyone, so linked and merged atlases hold it once. Negative,
 /// where the ids players' own markers get never are.
 fn marker_id(start: &Start) -> i64 {
-    let mut h = 0xCBF2_9CE4_8422_2325u64;
     let chunk = start.chunk.iter().flat_map(|c| c.to_le_bytes());
-    for b in start.id.bytes().chain(chunk) {
+    hashed_id(start.id.bytes().chain(chunk))
+}
+
+/// A negative marker id told by `bytes` alone.
+pub fn hashed_id(bytes: impl Iterator<Item = u8>) -> i64 {
+    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    for b in bytes {
         h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01B3);
     }
     (h | 1 << 63) as i64
 }
 
-fn marker(start: &Start, ring: &Ring) -> Marker {
+pub fn marker(start: &Start, ring: &Ring) -> Marker {
     let [x, z] = start.centre();
     Marker {
         id: marker_id(start),

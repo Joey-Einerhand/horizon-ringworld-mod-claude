@@ -19,6 +19,7 @@ use mod_api::{
 };
 
 pub mod advancements;
+pub mod api;
 pub mod atlas;
 pub mod belt;
 pub mod create;

@@ -108,6 +108,11 @@ harmless: Horizon doesn't know the mod's world type there, and the mod makes the
 A world opened to LAN never sends far terrain to guests, so they see the land near them but not the ring overhead.
 That is how Horizon works for every world.
 
+## For mod authors
+
+A mod that lists `ringworld` under `[dependencies]` in its `horizon-mod.toml` can call [`mod_ringworld::api`](src/api.rs): the
+ring's measures, its biome segments, the structures it knows (and surveying for more), and markers on a player's atlas.
+
 ## More
 
 [`TODO.md`](TODO.md) has what is done and what is next, and [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) says how to build

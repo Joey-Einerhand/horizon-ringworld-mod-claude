@@ -107,9 +107,12 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       engine bug: `Streaming::set_alias` at level open sets the alias before `begin_plan_update` compares it, so
       `lod_alias` stays empty and far terrain past the seam came without saved builds. Reported 2026-12-23 as
       [#27408](https://github.com/horizon-rust/horizon/issues/27408).
-- [~] A dedicated server's far terrain is wrapped as the ring (2026-12-23). Checked through a LAN host made to offer far
-      terrain, which serves it with the same code: 4266 tiles in 19 s, void outside, rims to Y 149, builds included.
-      **Blocked: a real dedicated server.** It needs `eula=true`, and accepting the Minecraft EULA is the user's to do.
+- [x] A real dedicated server (2026-12-23): `level-type=ringworld:ringworld` with the sizes of `config/ringworld.properties`
+      made an 8192 × 192 ring, and a player who joined saw it overhead with `horizon-lod-distance` 512. An old ring is
+      refused there too. `docs/DEVELOPMENT.md` says how to run one.
+- [x] Far terrain ends half a lap away (2026-12-23, `src/mixins/far_reach.rs`). On rings smaller than the default, LOD
+      Distance 512 went round past the far side, and the next lap was drawn over the land and walls near the player.
+- [ ] The same can happen with the render distance on a ring under 4096 round (above half a lap in chunks). Not tried.
 - [x] Wardens on a copy (2026-12-23): two laps on, a warden heard a player across the seam, walked over it and killed
       them; from behind glass its sonic boom crossed the seam (10 damage and a push away).
 - [ ] **On main, a change logged at a stored position doesn't reach a player on another lap** (crops growing past the

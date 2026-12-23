@@ -357,6 +357,15 @@ pub fn grid() -> Option<Grid> {
     KNOWN.lock().unwrap().grid.clone()
 }
 
+/// The height of the grid at (`x`, `z`), once its tile has arrived; `None` outside the band.
+pub fn ground(x: f32, z: f32) -> Option<f32> {
+    let known = KNOWN.lock().unwrap();
+    let (ring, grid) = (known.ring?, known.grid.as_ref()?);
+    let tile = (x.rem_euclid(ring.circumference) as i32 / grid.cell / TILE_COLUMNS) as usize;
+    let there = (ring.min_z..=ring.max_z).contains(&z) && grid.have.get(tile) == Some(&true);
+    there.then(|| f32::from(grid.height_at(x, z)))
+}
+
 /// The server told this client the ring's measures.
 pub fn set_ring(ring: Option<Ring>) {
     let mut known = KNOWN.lock().unwrap();

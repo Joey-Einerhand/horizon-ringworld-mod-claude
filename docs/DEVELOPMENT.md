@@ -8,7 +8,7 @@ session's context is lost. Checked against the disk on 2026-12-23.
 | What | Where |
 |---|---|
 | This mod | `D:\Code\GitAndGithub\Horizon-Ringworld` (git, AGPL-3.0); remote `origin` = Joey-Einerhand/horizon-ringworld-mod-claude (private), branch `main` |
-| Engine checkout | `E:\horizon`, branch `ringworld/dev3` = main `0775370` plus local build fixes (`a1b8c3e`, not pushed). Its built tools are in `target\fast\` (`horizon-ctl.exe`), its game data in `.local\horizon-client\26.4.1` |
+| Engine checkout | `E:\horizon`, branch `ringworld/dev3` = main `0775370` plus our crop fix (`a1b8c3e`, since merged upstream as `8d70f20807d`). Its built tools are in `target\fast\` (`horizon-ctl.exe`), its game data in `.local\horizon-client\26.4.1` |
 | Reference checkout, port ledger | `D:\Code\GitAndGithub\horizon` (origin = horizon-rust/horizon, fork = Joey-Einerhand/horizon over HTTPS); its `.local` is Minecraft 26.3's |
 | Build folder | `E:\horizon-builds`: `prebuilt-0775370` (the SDK the mod links against), `prebuilt-root` (its target dir), `mc-26.4.1` (Minecraft's files), `mod-src` (what `tools/build.sh` exports), `mod-test` (the unit tests' target dir), `mainshots` (screenshots), `server` (test servers), `pr-logs`, `pr-media` |
 | Older prebuilt games | `E:\horizon-builds\prebuilt-87c2178` (the `ringworld-dev` instance's) and `prebuilt-a1b8c3e` |

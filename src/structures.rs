@@ -584,6 +584,8 @@ struct Live {
     /// How far round the strongholds have been asked for, in blocks.
     swept: i32,
     measures: VecDeque<Measure>,
+    /// Chunks asked about by `survey` this session.
+    surveyed: BTreeSet<[i32; 2]>,
 }
 
 impl Live {
@@ -598,6 +600,7 @@ impl Live {
             late: Vec::new(),
             swept: 0,
             measures: VecDeque::new(),
+            surveyed: BTreeSet::new(),
         }
     }
 
@@ -832,6 +835,29 @@ fn circumference() -> Option<i32> {
 pub fn near(pos: [f64; 3], radius: f64) -> Vec<Start> {
     let Some(c) = circumference() else { return Vec::new() };
     LIVE.lock().unwrap().index.near(pos, radius, c).into_iter().cloned().collect()
+}
+
+/// Asks the game what starts in `chunks` (at their stored X), loaded or not, each once a session.
+pub fn survey(chunks: &[[i32; 2]]) {
+    let mut live = LIVE.lock().unwrap();
+    let sets = SETS.lock().unwrap();
+    let Some(sets) = sets.as_ref().filter(|_| live.open) else { return };
+    for &chunk in chunks {
+        if live.surveyed.insert(chunk) {
+            live.arrive(sets, chunk);
+        }
+    }
+}
+
+/// Whether no chunk waits to be asked about.
+pub fn survey_done() -> bool {
+    LIVE.lock().unwrap().checks.is_empty()
+}
+
+/// The start of `id` in `chunk`, if the index has it.
+pub fn known(id: &str, chunk: [i32; 2]) -> Option<Start> {
+    let live = LIVE.lock().unwrap();
+    live.index.starts.get(&(id.to_owned(), chunk)).filter(|s| s.state != State::Absent).cloned()
 }
 
 /// The starts `player` has now come within `reach` of for the first time in this world. Each
