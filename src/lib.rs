@@ -152,7 +152,8 @@ impl Hooks for Mod {
         }
     }
 
-    /// Whatever opened without an Overworld load first still gets its settings.
+    /// Whatever opened without an Overworld load first, such as a world whose player left it in the
+    /// Nether, still gets its settings.
     fn server_started(&self, host: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
         match state::world() {
             state::World::Unknown => state::set_world(load_world_settings(host)),
@@ -622,7 +623,7 @@ fn create_world_settings(host: &mut dyn ServerHost) -> state::World {
     };
     let made = (|| -> Result<Ring, RingError> {
         let chosen = crate::preset::options_for(&config, options.as_deref());
-        let seed = world_seed(host)?;
+        let seed = world_seed(host).ok_or_else(|| RingError::new("the Overworld has no seed yet"))?;
         let ring = Ring::new(chosen.circumference, chosen.width, chosen.wall_height, seed)?;
         // The options it was made with (sizes, spawn biome…), fixed from now on.
         let path = ConfigPath::new(crate::preset::OPTIONS_FILE).map_err(|e| RingError::new(format!("{e:?}")))?;
@@ -667,13 +668,15 @@ fn keep_to_players_laps(host: &mut dyn ServerHost, circumference: i32) {
     }
 }
 
-fn world_seed(host: &dyn ServerHost) -> Result<i64, RingError> {
-    host.level(OVERWORLD)
-        .and_then(|level| level.seed(host))
-        .ok_or_else(|| RingError::new("the Overworld has no seed yet"))
+/// The world's seed, which each of its levels has: the Overworld isn't open while everyone is elsewhere.
+fn world_seed(host: &dyn ServerHost) -> Option<i64> {
+    [OVERWORLD, "minecraft:the_nether", "minecraft:the_end"]
+        .into_iter()
+        .find_map(|dimension| host.level(dimension)?.seed(host))
 }
 
-/// An existing world's ring, from its saved files; none means the world is not a ring.
+/// An existing world's ring, from its saved files; none means the world is not a ring. `Unknown` when no
+/// level is open yet to tell the seed: the Overworld asks again as it loads.
 fn load_world_settings(host: &mut dyn ServerHost) -> state::World {
     let name = crate::preset::OPTIONS_FILE;
     let path = match ConfigPath::new(name) {
@@ -688,10 +691,7 @@ fn load_world_settings(host: &mut dyn ServerHost) -> state::World {
         Err(mod_api::ConfigFileError::NotFound) => return state::World::NotARing,
         Err(error) => return state::World::Failed(format!("could not read {name}: {error:?}")),
     };
-    let seed = match world_seed(host) {
-        Ok(seed) => seed,
-        Err(error) => return state::World::Failed(error.to_string()),
-    };
+    let Some(seed) = world_seed(host) else { return state::World::Unknown };
     match crate::preset::saved_ring(&options, seed) {
         Ok(ring) => state::World::Ring(ring),
         Err(error) => state::World::Failed(format!("saved ring: {error}")),
