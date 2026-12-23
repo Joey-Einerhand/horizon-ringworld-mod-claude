@@ -1,8 +1,9 @@
 //! The ring itself, apart from the game: its measures (`layout`), where its terrain noise reads
 //! (`noise_map`), its walls (`wall`), the plating under the land (`hull`), the config file (`config`),
-//! the properties text its files are written in (`properties`), and which lap of it each player sees
-//! (`view`). Nothing here touches the game, so all of it is unit tested.
+//! the properties text its files are written in (`properties`), which lap of it each player sees
+//! (`view`), and what is built outside it (`builds`). Nothing here touches the game, so all of it is unit tested.
 
+pub mod builds;
 pub mod config;
 pub mod hull;
 pub mod layout;

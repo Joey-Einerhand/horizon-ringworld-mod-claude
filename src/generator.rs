@@ -536,6 +536,13 @@ pub fn far_outside(z0: i32, z1: i32) -> bool {
         .is_some_and(|ring| z1 < ring.shape.min_z || z0 > ring.shape.max_z)
 }
 
+/// Whether chunk row `cz` has columns outside the band.
+pub fn far_outside_row(cz: i32) -> bool {
+    let ring = FAR_RING.read().unwrap();
+    ring.as_ref()
+        .is_some_and(|ring| cz * 16 < ring.shape.min_z || cz * 16 + 15 > ring.shape.max_z)
+}
+
 /// The ring the world in `world_root` is or, for a new world, will be (with seed 0: the world seed
 /// only patterns the walls, which the generator does not read). `None`: not a ring.
 fn world_ring(world_root: &Path) -> Result<Option<Ring>, String> {

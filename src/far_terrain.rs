@@ -1,7 +1,8 @@
 // The ring's far terrain: a support module the launcher compiles into the game crate beside
 // `game::levels` (horizon-mod.toml, `[[native.module]] far-terrain`). It wraps the Overworld's
-// far-terrain source so each column the sampler gives passes `generator::far_column`: void outside
-// the band, a wall up to the wall top on the rims, the generator's own inside.
+// far-terrain source so each column the sampler gives passes `generator::far_column`: a wall up to
+// the wall top on the rims, the generator's own inside, and outside the band void, or what the save
+// has where players built (`ring::builds`).
 //
 // The engine sends requests past the seam to the stored copy (`Streaming::lod_source`, the chunk
 // alias) and samples narrow far cells at a density step on their own (`lod_grid`), so neither is
@@ -13,9 +14,12 @@ use horizon_client::{
 };
 use horizon_world::registry::{BlockRegistry, BlockStateId};
 use mod_ringworld::generator::{
-    Far, far_cell_z, far_column, far_outside, far_wall_blocks, far_wall_runs,
+    Far, far_cell_z, far_column, far_outside, far_outside_row, far_wall_blocks, far_wall_runs,
+    ring_circumference,
 };
-use horizon_client::save::SaveDir;
+use mod_ringworld::ring::builds::{Builds, Saved};
+use horizon_client::save::{SaveDir, far_changes::Changed};
+use horizon_core::nbt::Tag;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// The wall's blocks with their states, found once the ring is known (empty: not a ring, or no wall
@@ -48,6 +52,7 @@ pub fn wrap(
         inner: source,
         registry,
         blocks: Arc::default(),
+        builds: Arc::new(Outside { save: Arc::downgrade(save), index: Builds::default() }),
     });
     *KEPT.lock().unwrap() = Some((Arc::downgrade(save), Arc::downgrade(&wrapped)));
     register_map_sampler(wrapped.clone(), Arc::new(map_ids), Arc::new(tints));
@@ -108,10 +113,81 @@ fn debug_tint(way: Way) -> Option<&'static str> {
     })
 }
 
+/// The level's save, for what stands outside the band.
+struct Outside {
+    save: Weak<SaveDir>,
+    index: Builds,
+}
+
+/// The widest far column that shows saved chunks (the engine's `SAVED_LOD_STRIDE`).
+const SAVED_WIDTH: i32 = 16;
+
+impl Outside {
+    fn follow(&self) {
+        if let Some(save) = self.save.upgrade() {
+            self.index.follow(&Level(&save), &far_outside_row);
+        }
+    }
+    /// Whether the chunk of column (`x`, `z`), on any lap, is saved with blocks in it.
+    fn has(&self, x: i32, z: i32) -> bool {
+        let Some(save) = self.save.upgrade() else {
+            return false;
+        };
+        let x = ring_circumference().map_or(x, |around| x.rem_euclid(around));
+        self.index.has(&Level(&save), x >> 4, z >> 4)
+    }
+    /// Whether any chunk under the square of `size` blocks from (`x`, `z`) is.
+    fn any(&self, x: i32, z: i32, size: i32) -> bool {
+        let far = |from: i32| (from >> 4..=(from + size - 1) >> 4).map(|c| c * 16);
+        far(z).any(|z| far(x).any(|x| self.has(x, z)))
+    }
+}
+
+struct Level<'a>(&'a SaveDir);
+
+impl Saved for Level<'_> {
+    fn chunks(&self) -> Vec<(i32, i32)> {
+        let saved = self.0.saved_chunk_positions();
+        saved.map_or_else(|_| Vec::new(), |chunks| chunks.iter().map(|c| (c.x, c.z)).collect())
+    }
+    fn changed(&self, cursor: &mut u64) -> Option<Vec<(i32, i32)>> {
+        match self.0.far_changes().since(cursor) {
+            Changed::Chunks(chunks) => Some(chunks),
+            Changed::All => None,
+        }
+    }
+    fn has_blocks(&self, x: i32, z: i32) -> bool {
+        let Some(root) = self.0.raw_chunk(x, z) else {
+            return false;
+        };
+        let whole = matches!(root.tag.get("status").or_else(|| root.tag.get("Status")),
+            Some(Tag::String(s)) if s.to_string_lossy().trim_start_matches("minecraft:") == "full");
+        let Some(Tag::List(sections)) = root.tag.get("sections").filter(|_| whole) else {
+            return false;
+        };
+        sections.iter().any(|section| {
+            let palette = section.get("block_states").and_then(|b| b.get("palette"));
+            matches!(palette, Some(Tag::List(states)) if !states.iter().all(is_air))
+        })
+    }
+}
+
+/// Whether a palette entry is air: a name, or a compound with one.
+fn is_air(state: &Tag) -> bool {
+    match state {
+        Tag::String(name) => {
+            matches!(name.to_string_lossy().as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air")
+        }
+        Tag::Compound(_) => state.get("Name").or_else(|| state.get("")).is_some_and(is_air),
+        _ => false,
+    }
+}
+
 struct RingSource {
     inner: Arc<dyn LodSource>,
     registry: &'static BlockRegistry,
     blocks: Blocks,
+    builds: Arc<Outside>,
 }
 
 impl LodSource for RingSource {
@@ -120,6 +196,7 @@ impl LodSource for RingSource {
             inner: self.inner.clone().sampler(),
             registry: self.registry,
             blocks: self.blocks.clone(),
+            builds: self.builds.clone(),
             void: Vec::new(),
         })
     }
@@ -132,7 +209,8 @@ struct RingSampler {
     inner: Box<dyn LodSampler>,
     registry: &'static BlockRegistry,
     blocks: Blocks,
-    /// Chunks asked for outside the band, answered empty at the next drain.
+    builds: Arc<Outside>,
+    /// Untouched chunks asked for outside the band, answered empty at the next drain.
     void: Vec<(i32, i32)>,
 }
 
@@ -162,6 +240,15 @@ impl RingSampler {
             .map_or(BlockStateId(0), |b| b.1)
     }
 
+    /// Whether the square of `width` blocks from (`x`, `z`) is outside the band with nothing built there.
+    fn untouched(&self, x: i32, z: i32, width: i32) -> bool {
+        if !far_outside(z, z + width - 1) {
+            return false;
+        }
+        self.builds.follow();
+        width > SAVED_WIDTH || !self.builds.has(x, z)
+    }
+
     /// Column (`x`, `z`) (a cell's centre) as the ring has it.
     fn fix(&self, x: i32, z: i32, column: Column, way: Way) -> Column {
         if self.blocks().is_none() {
@@ -169,6 +256,7 @@ impl RingSampler {
         }
         match far_column(x, z) {
             Far::Keep => column,
+            Far::Void if self.builds.has(x, z) => column,
             Far::Void => Column::default(),
             Far::Wall { top, block } => {
                 let biome = column.surface.map_or(0, |s| s.biome);
@@ -221,13 +309,16 @@ impl LodSampler for RingSampler {
             inner,
             registry: self.registry,
             blocks: self.blocks.clone(),
+            builds: self.builds.clone(),
             void: Vec::new(),
         }))
     }
     fn request_detail(&mut self, chunks: &[(i32, i32)], center: [i32; 2]) {
-        // Chunks outside the band are void: answered at once, not generated.
-        let (void, chunks): (Vec<_>, Vec<_>) =
-            chunks.iter().partition(|&&(_, cz)| far_outside(cz * 16, cz * 16 + 15));
+        // Chunks outside the band that nobody built in are void: answered at once, not generated.
+        self.builds.follow();
+        let (void, chunks): (Vec<_>, Vec<_>) = chunks.iter().partition(|&&(cx, cz)| {
+            far_outside(cz * 16, cz * 16 + 15) && !self.builds.has(cx * 16, cz * 16)
+        });
         self.void.extend(void);
         self.inner.request_detail(&chunks, center);
     }
@@ -249,39 +340,53 @@ impl LodSampler for RingSampler {
         self.inner.set_approximate(approximate);
     }
     fn sample(&mut self, x: i32, z: i32) -> Option<Surface> {
-        if far_outside(z, z) {
+        if self.untouched(x, z, 1) {
             return None;
         }
         let column = Column::from_surface(self.inner.sample(x, z));
         self.fix(x, z, column, Way::Column).surface
     }
     fn column(&mut self, x: i32, z: i32) -> Column {
-        if far_outside(z, z) {
+        if self.untouched(x, z, 1) {
             return Column::default();
         }
         let column = self.inner.column(x, z);
         self.fix(x, z, column, Way::Column)
     }
     fn reduced_column(&mut self, x: i32, z: i32, width: i32) -> Column {
-        if far_outside(z, z + width - 1) {
+        if self.untouched(x, z, width) {
             return Column::default();
         }
         let column = self.inner.reduced_column(x, z, width);
         self.fix(x + width / 2, far_cell_z(z, width), column, Way::Column)
     }
     fn grid(&mut self, x: i32, z: i32, stride: i32, side: usize) -> Vec<Column> {
-        if far_outside(z, z + stride * side as i32 - 1) {
+        let size = stride * side as i32;
+        self.builds.follow();
+        let columns = if far_outside(z, z + size - 1) {
             // Wholly outside the band: void, not sampled.
-            return vec![Column::default(); side * side];
-        }
-        let columns = self.inner.grid(x, z, stride, side);
+            let void = vec![Column::default(); side * side];
+            if stride > SAVED_WIDTH || !self.builds.any(x, z, size) {
+                return void;
+            }
+            void
+        } else {
+            self.inner.grid(x, z, stride, side)
+        };
         columns
             .into_iter()
             .enumerate()
             .map(|(index, column)| {
-                let cx = x + (index % side) as i32 * stride + stride / 2;
-                let cz = far_cell_z(z + (index / side) as i32 * stride, stride);
-                self.fix(cx, cz, column, Way::Grid)
+                let (x, z) = (x + (index % side) as i32 * stride, z + (index / side) as i32 * stride);
+                let (cx, cz) = (x + stride / 2, far_cell_z(z, stride));
+                if far_column(cx, cz) != Far::Void {
+                    return self.fix(cx, cz, column, Way::Grid);
+                }
+                // Its saved blocks: the tile's own column may be the generator's.
+                if stride <= SAVED_WIDTH && self.builds.has(x, z) {
+                    return self.inner.reduced_column(x, z, stride);
+                }
+                Column::default()
             })
             .collect()
     }
