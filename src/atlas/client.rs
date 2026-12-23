@@ -2,6 +2,7 @@
 //! coloured faces, with stars behind it, the player's face on their spot, markers, and the button
 //! band along the bottom. Opened with the Atlas key (M) or the button on the inventory screen.
 
+use super::found;
 use super::icons::{self, Look, Mesh, Pick, Style};
 use super::labels;
 use super::map;
@@ -482,6 +483,9 @@ impl Client {
             if button == 0 && !s.confirming && s.merge.is_none() && toggle_hit(s.width, s.height, at) {
                 return Flow::Cancel;
             }
+            if button == 0 && !s.confirming && s.merge.is_none() && chip_hit(s.width, s.height, at) {
+                return Flow::Cancel;
+            }
             if button == 0 && !s.confirming && s.merge.is_none() && lod_hit(s.width, s.height, at) {
                 set_lod(s.width, s.height, at);
                 s.drag = Some(Drag::Lod);
@@ -735,12 +739,13 @@ fn click(host: &dyn ClientHost, s: &mut Screen, at: [f32; 2]) {
         return;
     };
     // A placed marker under the pointer? The last drawn is on top.
-    for m in markers::client_markers().into_iter().rev() {
+    for m in markers::client_markers().into_iter().rev().filter(visible) {
         if let Some(p) = marker_screen(&ring, &cam, s.spin, m.pos)
             && icons::inside(icons::pin_box(p), at)
         {
             s.ghost = None;
-            s.selected = Some(m.id);
+            // A structure's marker can't be edited.
+            s.selected = (!m.auto).then_some(m.id);
             s.confirming = false;
             set_name(host, s, &m.name);
             s.layout();
@@ -830,6 +835,69 @@ fn facing(ring: &Ring, cam: &Camera, spin: f32, x: f32) -> bool {
 static SHOW_MARKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static SHOW_PLAYER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static SHOW_BIOMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The kinds of structure hidden: a bit for each of `found::KINDS`.
+static HIDDEN_KINDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn kind_hidden(kind: usize) -> bool {
+    HIDDEN_KINDS.load(std::sync::atomic::Ordering::Relaxed) >> kind & 1 == 1
+}
+
+/// Whether the checkboxes and the structure buttons let a marker show.
+fn visible(m: &markers::Marker) -> bool {
+    SHOW_MARKERS.load(std::sync::atomic::Ordering::Relaxed)
+        && !(m.auto && kind_hidden(found::kind_of_style(m.style)))
+}
+
+/// The buttons that show or hide a kind of structure, up the right side from the band: one for each
+/// kind the player has found.
+fn chips(w: f32, h: f32) -> Vec<([f32; 4], usize)> {
+    let mut kinds: Vec<usize> = markers::client_markers()
+        .iter()
+        .filter(|m| m.auto)
+        .map(|m| found::kind_of_style(m.style))
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    let bottom = h - BAND_H - 4.0 - kinds.len() as f32 * icons::CHIP;
+    kinds
+        .into_iter()
+        .enumerate()
+        .map(|(i, k)| {
+            let y = bottom + i as f32 * icons::CHIP;
+            ([w - icons::CHIP - 4.0, y, icons::CHIP, icons::CHIP], k)
+        })
+        .collect()
+}
+
+/// A click on one of the structure buttons flips it.
+fn chip_hit(w: f32, h: f32, at: [f32; 2]) -> bool {
+    let hit = chips(w, h).into_iter().find(|(r, _)| icons::inside(*r, at));
+    if let Some((_, kind)) = hit {
+        HIDDEN_KINDS.fetch_xor(1 << kind, std::sync::atomic::Ordering::Relaxed);
+    }
+    hit.is_some()
+}
+
+fn draw_chips(draw: &mut dyn DrawContext, w: f32, h: f32, mouse: [f32; 2]) {
+    let mut mesh = Mesh::new();
+    let mut hint = None;
+    for (r, kind) in chips(w, h) {
+        let hover = icons::inside(r, mouse);
+        icons::chip_mesh(&mut mesh, r, found::KINDS[kind].style(), !kind_hidden(kind), hover);
+        if hover {
+            hint = Some((r, kind));
+        }
+    }
+    draw.triangles(&mesh);
+    if let Some((r, kind)) = hint {
+        let state = if kind_hidden(kind) { "hidden" } else { "shown" };
+        let line = format!("{}: {state}", found::KINDS[kind].label);
+        let tw = draw.text_width(&line);
+        draw.fill([r[0] - tw - 9.0, r[1], tw + 6.0, r[3]], 0xD0000000);
+        draw.text(&line, [r[0] - tw - 6.0, r[1] + 3.0], 0xFFFFFFFF, false);
+    }
+}
 
 /// From one checkbox down to the next, and how wide one is with its label.
 const TOGGLE_H: f32 = 10.0;
@@ -1297,10 +1365,12 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen
     let near = |p: [f32; 2]| p[0] > -120.0 && p[0] < w + 120.0 && p[1] > -20.0 && p[1] < h + 180.0;
     let shown: Vec<_> = markers::client_markers()
         .into_iter()
-        .filter(|_| on(&SHOW_MARKERS))
+        .filter(visible)
         .filter_map(|m| marker_screen(&ring, &cam, s.spin, m.pos).map(|p| (m, p)))
         .filter(|(m, p)| near(*p) || s.selected == Some(m.id))
         .collect();
+    // A structure's name shows only under the pointer: there are too many of them.
+    let hovered = shown.iter().rposition(|(_, p)| icons::inside(icons::pin_box(*p), mouse));
     // Labels nearest the bottom first; one that would cover another stands higher.
     let mut order: Vec<usize> = (0..shown.len()).collect();
     order.sort_by(|a, b| shown[*b].1[1].total_cmp(&shown[*a].1[1]));
@@ -1314,6 +1384,9 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen
             editing = Some((*p, m.pos));
             continue;
         }
+        if m.auto && hovered != Some(i) {
+            continue;
+        }
         let w = 90.0f32;
         let mut lift = 0.0;
         loop {
@@ -1324,7 +1397,12 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen
             }
             lift += 25.0;
         }
-        placed.push((i, lift, Tag::new(draw, [p[0], p[1] - lift], &m.name, m.pos)));
+        let mut pos = m.pos;
+        // A structure's X is kept as stored: shown as the player's own coordinates count.
+        if let Some(own) = player_pos(host).filter(|_| m.auto) {
+            pos[0] = crate::structures::in_lap_of(own[0], pos[0], ring.circumference as i32);
+        }
+        placed.push((i, lift, Tag::new(draw, [p[0], p[1] - lift], &m.name, pos)));
     }
     if let Some(g) = &s.ghost {
         editing = marker_screen(&ring, &cam, s.spin, g.pos).map(|p| (p, g.pos));
@@ -1402,6 +1480,7 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen
         icons::picker_mesh(&mut mesh, r, style, mouse);
         draw.triangles(&mesh);
     }
+    draw_chips(draw, w, h, mouse);
     draw_band(host, draw, s, mouse);
 }
 

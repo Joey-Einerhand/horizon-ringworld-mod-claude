@@ -321,6 +321,18 @@ pub fn pin_mesh(mesh: &mut Mesh, at: [f32; 2], style: Style, look: Look) {
     icon_mesh(mesh, style.icon, [x - 4.0, y - PIN_H + 3.0], with_alpha(ink(style.colour)));
 }
 
+/// A button's side for a kind of structure, its frame included.
+pub const CHIP: f32 = 13.0;
+
+/// The button at `r` that shows or hides the markers of `style`: faded while they are hidden.
+pub fn chip_mesh(mesh: &mut Mesh, r: [f32; 4], style: Style, on: bool, hover: bool) {
+    let body = if on { style.colour.argb() } else { 0xFF2A_2A30 };
+    let icon = if on { ink(style.colour) } else { 0xFF6A_6A74 };
+    rect(mesh, r, if hover { 0xFFFF_FFFF } else { 0xFF40_4048 });
+    rect(mesh, [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], body);
+    icon_mesh(mesh, style.icon, [r[0] + 2.0, r[1] + 2.0], icon);
+}
+
 // --- The panel to choose an icon and a colour in ---
 
 const PAD: f32 = 4.0;

@@ -66,11 +66,15 @@ pub fn same_place(a: &Marker, b: &Marker) -> bool {
 pub fn merge(atlas: &mut Atlas, incoming: &[Marker], take: Take, keep_duplicates: bool) -> usize {
     let mut added = 0;
     for m in incoming.iter().filter(|m| take.takes(m)) {
+        // A structure's marker has the same id in every atlas: never twice.
+        if m.auto && atlas.markers.iter().any(|o| o.auto && o.id == m.id) {
+            continue;
+        }
         if !keep_duplicates && atlas.markers.iter().any(|o| same_place(o, m)) {
             continue;
         }
-        if atlas.markers.len() >= super::markers::MAX_MARKERS {
-            break;
+        if !atlas.has_room(m.auto) {
+            continue;
         }
         let mut m = m.clone();
         while atlas.markers.iter().any(|o| o.id == m.id) {

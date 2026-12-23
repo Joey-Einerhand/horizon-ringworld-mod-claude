@@ -342,6 +342,9 @@ impl Hooks for Mod {
         if now % advancements::CHECK_TICKS == 0 {
             advancements::check(host, ring);
         }
+        if now % atlas::found::CHECK_TICKS == 0 {
+            atlas::found::check(host, &ring);
+        }
         let reclears = state::due_reclears(now);
         let chunks = state::take_chunks(URGENT_CHUNKS_PER_TICK, CHUNKS_PER_TICK);
         if chunks.is_empty() && reclears.is_empty() {

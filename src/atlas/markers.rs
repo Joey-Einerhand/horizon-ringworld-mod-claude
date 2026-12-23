@@ -24,8 +24,9 @@ pub struct Atlas {
 
 /// Names longer than this are cut.
 pub const MAX_NAME: usize = 32;
-/// A player keeps at most this many markers.
+/// A player keeps at most this many markers of their own, and this many of structures.
 pub const MAX_MARKERS: usize = 512;
+pub const MAX_STRUCTURES: usize = 1024;
 
 fn encode(atlas: &Atlas) -> Result<Compound, AttachmentError> {
     let list = atlas
@@ -103,7 +104,26 @@ pub enum Edit {
     Remove(i64),
 }
 
+impl Edit {
+    /// The edit as `atlas`'s player may make it: they add and change only their own markers, not
+    /// the game's structure markers.
+    pub fn of_player(self, atlas: &Atlas) -> Option<Self> {
+        let fixed = |id: i64| atlas.markers.iter().any(|m| m.id == id && m.auto);
+        match self {
+            Self::Put(m) => (!fixed(m.id)).then_some(Self::Put(Marker { auto: false, ..m })),
+            Self::PutPlain(m) => (!fixed(m.id)).then_some(Self::PutPlain(Marker { auto: false, ..m })),
+            Self::Remove(id) => (!fixed(id)).then_some(Self::Remove(id)),
+        }
+    }
+}
+
 impl Atlas {
+    /// Whether there is room for one more marker, of a structure or the player's own.
+    pub fn has_room(&self, auto: bool) -> bool {
+        let most = if auto { MAX_STRUCTURES } else { MAX_MARKERS };
+        self.markers.iter().filter(|m| m.auto == auto).count() < most
+    }
+
     /// Apply `edit`; false when it changed nothing.
     pub fn apply(&mut self, edit: &Edit) -> bool {
         match edit {
@@ -123,7 +143,7 @@ impl Atlas {
                     }
                     *old = m;
                 } else {
-                    if self.markers.len() >= MAX_MARKERS {
+                    if !self.has_room(m.auto) {
                         return false;
                     }
                     self.markers.push(m);
@@ -304,6 +324,29 @@ mod tests {
             markers: vec![m(1, "Home"), m(-7, "")],
         };
         assert_eq!(decode(&encode(&atlas).unwrap()).unwrap(), atlas);
+    }
+
+    #[test]
+    fn a_player_changes_only_their_own_markers() {
+        let atlas = Atlas {
+            markers: vec![m(1, "Home"), m(-7, "Village")],
+        };
+        assert_eq!(Edit::Remove(1).of_player(&atlas), Some(Edit::Remove(1)));
+        assert_eq!(Edit::Remove(-7).of_player(&atlas), None);
+        assert_eq!(Edit::Put(m(-7, "Mine")).of_player(&atlas), None);
+        // One that claims to be a structure's is the player's own.
+        let own = Marker { auto: false, ..m(-9, "Fake") };
+        assert_eq!(Edit::Put(m(-9, "Fake")).of_player(&atlas), Some(Edit::Put(own)));
+    }
+
+    #[test]
+    fn structures_leave_the_players_own_markers_their_room() {
+        let mut a = Atlas::default();
+        for i in 1..=MAX_MARKERS as i64 {
+            assert!(a.apply(&Edit::Put(m(i, "A"))));
+        }
+        assert!(!a.apply(&Edit::Put(m(9999, "A"))));
+        assert!(a.apply(&Edit::Put(m(-1, "Village"))));
     }
 
     #[test]

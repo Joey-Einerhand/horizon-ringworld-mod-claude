@@ -107,7 +107,9 @@ fn send_markers(host: &mut dyn ServerHost, player: PlayerRef, atlas: &Atlas) {
     let value = Markers {
         markers: atlas.markers.iter().map(WireMarker::from).collect(),
     };
-    if let Err(e) = t.markers.send(host, player, &value) {
+    if let Err(e) = t.markers.send(host, player, &value)
+        && !net::unsupported(&e)
+    {
         eprintln!("ringworld atlas: markers not sent: {e:?}");
     }
 }
@@ -144,6 +146,9 @@ pub fn tick(host: &mut dyn ServerHost) {
         match message {
             Incoming::Hello(player) => hello(host, player),
             Incoming::Edit(player, e) => {
+                let Some(e) = e.of_player(&atlas_of(host, player)) else {
+                    continue;
+                };
                 if edit(host, player, &e) {
                     super::link::spread(host, player, &e);
                 }

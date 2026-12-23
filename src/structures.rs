@@ -26,6 +26,24 @@ use std::time::{Duration, Instant};
 const FILE: &str = "structures.json";
 /// How near a start's box a player has to come for `take_newly_near`, in blocks.
 pub const NEAR: f64 = 64.0;
+/// The same for structures under the ground, so that walking over one doesn't give it away, and for
+/// buried treasure, which has to be dug up.
+const NEAR_UNDERGROUND: f64 = 16.0;
+const NEAR_TREASURE: f64 = 4.0;
+
+/// How near the box of a start of `id` a player has to come for `take_newly_near`, in blocks.
+fn reach(id: &str) -> f64 {
+    match id {
+        "minecraft:buried_treasure" => NEAR_TREASURE,
+        "minecraft:mineshaft"
+        | "minecraft:mineshaft_mesa"
+        | "minecraft:stronghold"
+        | "minecraft:ancient_city"
+        | "minecraft:trial_chambers"
+        | "minecraft:trail_ruins" => NEAR_UNDERGROUND,
+        _ => NEAR,
+    }
+}
 
 // --- Where a structure set may start ---
 
@@ -240,6 +258,11 @@ impl Start {
         }
     }
 
+    #[cfg(test)]
+    pub fn present(id: &str, chunk: [i32; 2]) -> Self {
+        Self::new(id, chunk, false, State::Present)
+    }
+
     /// X and Z of its middle: its box's, or its start chunk's while the box isn't known.
     pub fn centre(&self) -> [i32; 2] {
         match self.bounds {
@@ -353,13 +376,12 @@ impl Index {
         out.into_iter().map(|(_, s)| s).collect()
     }
 
-    /// The starts `player` has come within `NEAR` blocks of for the first time, now marked as
-    /// visited. A start counts once its box is measured, a moment after its chunks load.
+    /// The starts `player` has come within `reach` of for the first time, now marked as visited. A start counts once its box is measured, a moment after its chunks load.
     pub fn take_newly_near(&mut self, player: u128, pos: [f64; 3], circumference: i32) -> Vec<Start> {
         self.starts
             .values_mut()
             .filter(|s| s.state == State::Present && (s.bounds.is_some() || s.unclear))
-            .filter(|s| s.distance(pos, circumference) <= NEAR)
+            .filter(|s| s.distance(pos, circumference) <= reach(&s.id))
             .filter_map(|s| s.visitors.insert(player).then(|| s.clone()))
             .collect()
     }
@@ -812,7 +834,7 @@ pub fn near(pos: [f64; 3], radius: f64) -> Vec<Start> {
     LIVE.lock().unwrap().index.near(pos, radius, c).into_iter().cloned().collect()
 }
 
-/// The starts `player` has now come within `NEAR` blocks of for the first time in this world. Each
+/// The starts `player` has now come within `reach` of for the first time in this world. Each
 /// is given once and saved as visited, so one caller should ask (once a second is plenty) and
 /// tell whoever else wants to know; `visited` can be asked at any time.
 pub fn take_newly_near(player: u128, pos: [f64; 3]) -> Vec<Start> {
@@ -955,6 +977,19 @@ mod tests {
             index.found(id, *chunk);
         }
         index
+    }
+
+    #[test]
+    fn what_lies_underground_is_found_from_nearer() {
+        let at = |id: &str, away: f64| {
+            let mut index = index_of(&[(id, [0, 0])]);
+            let start = index.starts.values_mut().next().unwrap();
+            start.bounds = Some([[0, -40, 0], [15, -20, 15]]);
+            index.take_newly_near(1, [8.0, -19.0 + away, 8.0], C).len()
+        };
+        assert_eq!((at(HUT, 60.0), at(HUT, 70.0)), (1, 0));
+        assert_eq!((at("minecraft:trial_chambers", 15.0), at("minecraft:trial_chambers", 20.0)), (1, 0));
+        assert_eq!((at("minecraft:buried_treasure", 3.0), at("minecraft:buried_treasure", 6.0)), (1, 0));
     }
 
     #[test]
