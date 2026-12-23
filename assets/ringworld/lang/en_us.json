@@ -1,6 +1,8 @@
 {
   "key.categories.ringworld": "Ringworld",
   "key.ringworld.atlas": "Open Atlas",
+  "setting.ringworld.compass": "Marker Compass",
+  "setting.ringworld.compass.tooltip": "Shows a compass at the top of the screen toward the marker you track in the Atlas.",
   "item.ringworld.atlas_records": "Atlas Records",
   "item.ringworld.atlas_link": "Atlas Link",
   "generator.ringworld.ringworld": "Ringworld",

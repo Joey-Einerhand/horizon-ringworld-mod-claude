@@ -15,7 +15,7 @@ use mod_api::{
     RegisterConfigsEvent, Registrar, RegistrationContext, RunModCommandEvent, ServerHost,
     ServerStartedEvent, ServerStoppedEvent, ServerTickEvent, ServerTickPhase, StateConstraint,
     StatePredicate, Tag, Text, PresetEditor, RegisterPresetEditorsEvent,
-    CommandArgumentValue, ServerStoppingEvent, WorldSavedEvent,
+    ClientPlayerLoggingOutEvent, GuiLayerPostEvent, LivingDeathPostEvent, CommandArgumentValue, ServerStoppingEvent, WorldSavedEvent,
 };
 
 pub mod advancements;
@@ -27,6 +27,7 @@ pub mod planner;
 pub mod preset;
 pub mod ring;
 mod state;
+pub mod settings;
 pub mod structures;
 pub mod warp;
 
@@ -77,6 +78,7 @@ impl Hooks for Mod {
         registrar.register_density_function_type(belt::VALUE, belt::BeltType::VALUE);
         registrar.register_density_function_type(belt::WEIGHT, belt::BeltType::WEIGHT);
         atlas::net::register(registrar);
+        settings::register(registrar);
         registrar.register_key_mapping(
             KeyRegistration::new(atlas::client::KEY, "key.keyboard.m")
                 .label("key.ringworld.atlas")
@@ -182,6 +184,24 @@ impl Hooks for Mod {
     }
 
     // --- The Atlas screen (client) ---
+
+    fn living_death_post(&self, host: &mut dyn ServerHost, event: &mut LivingDeathPostEvent<'_>) {
+        if matches!(state::world(), state::World::Ring(_))
+            && state::config().is_ok_and(|c| c.death_markers)
+        {
+            atlas::death::died(host, event.entity);
+        }
+    }
+
+    fn gui_layer_post(&self, host: &dyn ClientHost, event: &mut GuiLayerPostEvent<'_>) {
+        if event.layer == atlas::hud::LAYER {
+            atlas::hud::draw(host, &mut *event.draw);
+        }
+    }
+
+    fn client_player_logging_out(&self, _: &mut dyn ClientHost, _: &mut ClientPlayerLoggingOutEvent) {
+        atlas::client::left();
+    }
 
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
         atlas::client::CLIENT.tick(host);
@@ -466,7 +486,7 @@ impl Hooks for Mod {
             let _ = player.tell(host, Text::literal(line));
             atlas::link::login(host, player);
             // The map starts on its way at once, so it is usually there when the Atlas first opens.
-            atlas::net::INCOMING.lock().unwrap().push(atlas::net::Incoming::Hello(player));
+            atlas::server::joined(player);
         }
     }
 

@@ -2,7 +2,9 @@
 //! ring, opened with M or the inventory's Atlas button, with markers of their own.
 
 pub mod client;
+pub mod death;
 pub mod found;
+pub mod hud;
 pub mod icons;
 pub mod labels;
 pub mod link;

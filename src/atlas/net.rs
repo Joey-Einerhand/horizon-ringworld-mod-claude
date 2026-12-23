@@ -134,6 +134,13 @@ pub struct Biomes {
     pub biomes: Vec<BiomeStretch>,
 }
 
+/// The marker a player tracks, 0 for none: told to the server when they choose one, to the client
+/// when it joins.
+#[derive(PayloadCodec, Clone, Debug)]
+pub struct Track {
+    pub id: i64,
+}
+
 impl From<&Marker> for StyledMarker {
     fn from(m: &Marker) -> Self {
         Self {
@@ -193,6 +200,8 @@ pub struct Tokens {
     pub styled_markers: ToClient<StyledMarkers>,
     pub styled_edit: ToServer<StyledEdit>,
     pub biomes: ToClient<Biomes>,
+    pub track: ToServer<Track>,
+    pub tracked: ToClient<Track>,
 }
 
 pub static TOKENS: OnceLock<Tokens> = OnceLock::new();
@@ -203,6 +212,7 @@ pub enum Incoming {
     Edit(PlayerRef, Edit),
     Merge(PlayerRef, MergeChoice),
     Unlink(PlayerRef),
+    Track(PlayerRef, i64),
     Detail(PlayerRef, i32, Vec<i32>),
 }
 
@@ -313,6 +323,15 @@ pub fn register(registrar: &mut dyn Registrar) {
         labels::set(stretches(&v));
         Ok(())
     });
+    let track = later.play_to_server_typed::<Track>(id("atlas_track"), |v, cx| {
+        let player = cx.player().map_err(|e| format!("{e:?}"))?;
+        INCOMING.lock().unwrap().push(Incoming::Track(player, v.id));
+        Ok(())
+    });
+    let tracked = later.play_to_client_typed::<Track>(id("atlas_tracked"), |v, _| {
+        super::hud::set_tracked(v.id);
+        Ok(())
+    });
     let _ = TOKENS.set(Tokens {
         hello,
         edit,
@@ -328,6 +347,8 @@ pub fn register(registrar: &mut dyn Registrar) {
         styled_markers,
         styled_edit,
         biomes,
+        track,
+        tracked,
     });
 }
 
@@ -344,6 +365,7 @@ pub fn request_map(host: &mut dyn ClientHost) {
 pub enum Request {
     Merge(MergeChoice),
     Unlink,
+    Track(i64),
 }
 
 pub static REQUESTS: Mutex<Vec<Request>> = Mutex::new(Vec::new());
@@ -355,6 +377,11 @@ pub fn flush(host: &mut dyn ClientHost) {
         let sent = match r {
             Request::Merge(choice) => t.merge.send(host, &choice).map(drop),
             Request::Unlink => t.unlink.send(host, &Unlink { unlink: true }).map(drop),
+            Request::Track(id) => match t.track.send(host, &Track { id }) {
+                // A server from before tracking: it lasts until the player leaves.
+                Err(e) if unsupported(&e) => Ok(()),
+                sent => sent.map(drop),
+            },
         };
         if let Err(e) = sent {
             eprintln!("ringworld atlas: request not sent: {e:?}");

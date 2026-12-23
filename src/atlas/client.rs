@@ -4,6 +4,7 @@
 
 use super::found;
 use super::icons::{self, Look, Mesh, Pick, Style};
+use super::hud;
 use super::labels;
 use super::map;
 use super::view::{self, Camera, Ring};
@@ -156,6 +157,8 @@ pub struct Screen {
     ghost: Option<Ghost>,
     /// The placed marker being edited.
     selected: Option<i64>,
+    /// The structure's marker clicked: it can be tracked, not edited.
+    picked: Option<i64>,
     confirming: bool,
     width: f32,
     height: f32,
@@ -225,6 +228,7 @@ impl Screen {
             merge: None,
             ghost: None,
             selected: None,
+            picked: None,
             confirming: false,
             width,
             height,
@@ -329,6 +333,12 @@ impl Screen {
         }
         if let Some(b) = self.widgets.button_mut(self.reset) {
             b.rect = show(!c, [mid + 46.0, y, 64.0, BUTTON_H]);
+            // Beside a marker's own button it is the marker's too: track it.
+            b.label = Text::literal(match self.selected.or(self.picked) {
+                Some(id) if hud::tracked() == Some(id) => "Untrack",
+                Some(_) => "Track",
+                None => "Reset view",
+            });
         }
         if let Some(b) = self.widgets.button_mut(self.exit) {
             b.rect = show(!c, [8.0, y, 60.0, BUTTON_H]);
@@ -362,6 +372,17 @@ impl Screen {
         cam.rect = self.rect();
         cam
     }
+}
+
+/// The player left the world: its ring, its markers and what was open are no longer theirs.
+pub fn left() {
+    map::set_ring(None);
+    labels::set(Vec::new());
+    markers::client_clear();
+    hud::set_tracked(0);
+    set_link_members(Vec::new());
+    net::REQUESTS.lock().unwrap().clear();
+    *CLIENT.screen.lock().unwrap() = None;
 }
 
 /// The open screen's state, and requests the input hooks leave for the next client tick (they only
@@ -455,6 +476,7 @@ impl Client {
             });
             screen.ghost = None;
             screen.selected = None;
+            screen.picked = None;
             screen.confirming = false;
         }
         screen.layout();
@@ -647,11 +669,15 @@ impl Client {
         } else if id == s.find {
             find_self(host, s);
         } else if id == s.reset {
-            s.reset_view();
+            match s.selected.or(s.picked) {
+                Some(id) => hud::track((hud::tracked() != Some(id)).then_some(id)),
+                None => s.reset_view(),
+            }
         } else if id == s.add {
             if s.selected.is_some() {
                 s.confirming = true;
             } else if let Some(pos) = player_block(host) {
+                s.picked = None;
                 s.ghost = Some(Ghost { pos, style: Style::default() });
                 set_name(host, s, "");
             }
@@ -746,12 +772,14 @@ fn click(host: &dyn ClientHost, s: &mut Screen, at: [f32; 2]) {
             s.ghost = None;
             // A structure's marker can't be edited.
             s.selected = (!m.auto).then_some(m.id);
+            s.picked = m.auto.then_some(m.id);
             s.confirming = false;
             set_name(host, s, &m.name);
             s.layout();
             return;
         }
     }
+    s.picked = None;
     if let Some(mut pos) = band_at(&ring, &cam, s.spin, at) {
         // The copy of that column nearest the player, as their coordinates show it.
         if let Some(p) = player_pos(host) {
@@ -1384,7 +1412,8 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen
             editing = Some((*p, m.pos));
             continue;
         }
-        if m.auto && hovered != Some(i) {
+        let named = s.picked == Some(m.id) || hud::tracked() == Some(m.id);
+        if m.auto && hovered != Some(i) && !named {
             continue;
         }
         let w = 90.0f32;
@@ -1444,7 +1473,7 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, s: &mut Screen
     }
     let mut pins = Mesh::new();
     for (m, p) in &shown {
-        let look = if s.selected == Some(m.id) {
+        let look = if s.selected.or(s.picked) == Some(m.id) {
             Look::Chosen
         } else if facing(&ring, &cam, s.spin, m.pos[0] as f32 + 0.5) {
             Look::Placed

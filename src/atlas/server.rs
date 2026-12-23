@@ -164,6 +164,7 @@ pub fn tick(host: &mut dyn ServerHost) {
                     single,
                 );
             }
+            Incoming::Track(player, id) => super::hud::store(host, player, id),
             Incoming::Unlink(player) => super::link::unlink(host, player),
             Incoming::Detail(player, cell, tiles) => detail::ask(player, cell, &tiles),
         }
@@ -209,6 +210,7 @@ fn hello(host: &mut dyn ServerHost, player: PlayerRef) {
     }
     let atlas = atlas_of(host, player);
     send_markers(host, player, &atlas);
+    super::hud::send(host, player);
     super::link::send_state(host, player);
     let x = player.entity().position(&*host).map_or(0.0, |p| p[0]) as f32;
     let first = ((ring.x_at(ring.angle(x)) as i32) / map::CELL / map::TILE_COLUMNS).max(0);
@@ -225,6 +227,14 @@ fn hello(host: &mut dyn ServerHost, player: PlayerRef) {
     if entry.1.len() != tiles {
         entry.1 = vec![0; tiles];
     }
+}
+
+/// A player joined: their client starts with no map, whatever an earlier one was sent.
+pub fn joined(player: PlayerRef) {
+    if let Some(waiting) = WAITING.lock().unwrap().as_mut() {
+        waiting.remove(&player.uuid());
+    }
+    net::INCOMING.lock().unwrap().push(Incoming::Hello(player));
 }
 
 fn send_tiles(host: &mut dyn ServerHost) {
