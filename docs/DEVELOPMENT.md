@@ -1,20 +1,20 @@
 # Development process (Horizon-Ringworld)
 
 How this mod is built, tested and taken upstream. Keep it current: it is the hand-over note when a work
-session's context is lost. Checked against the disk on 2026-12-23.
+session's context is lost. Checked against the disk on 2026-12-24.
 
 ## Machines and paths
 
 | What | Where |
 |---|---|
 | This mod | `D:\Code\GitAndGithub\Horizon-Ringworld` (git, AGPL-3.0); remote `origin` = Joey-Einerhand/horizon-ringworld-mod-claude (private), branch `main` |
-| Engine checkout | `E:\horizon`, branch `ringworld/dev3` = main `0775370` plus our crop fix (`a1b8c3e`, since merged upstream as `8d70f20807d`). Its built tools are in `target\fast\` (`horizon-ctl.exe`), its game data in `.local\horizon-client\26.4.1` |
+| Engine checkout | `E:\horizon`, branch `ringworld/nightly-2026-12-23` = the pinned nightly's commit, `4d72ee1`. Its built tools are in `target\fast\` (`horizon-ctl.exe`), its game data in `.local\horizon-client\26.4.1` |
 | Reference checkout, port ledger | `D:\Code\GitAndGithub\horizon` (origin = horizon-rust/horizon, fork = Joey-Einerhand/horizon over HTTPS); its `.local` is Minecraft 26.3's |
-| Build folder | `E:\horizon-builds`: `prebuilt-0775370` (the SDK the mod links against), `prebuilt-root` (its target dir), `mc-26.4.1` (Minecraft's files), `mod-src` (what `tools/build.sh` exports), `mod-test` (the unit tests' target dir), `mod-test-src` (what they test), `mainshots` (screenshots), `server` (test servers), `pr-logs`, `pr-media` |
+| Build folder | `E:\horizon-builds`: `prebuilt-*` (SDKs made here for commits without a nightly; not used now), `prebuilt-root` (their target dir), `mc-26.4.1` (Minecraft's files), `mod-src` (what `tools/build.sh` exports), `mod-test` (the unit tests' target dir), `mod-test-src` (what they test), `mainshots` (screenshots), `server` (test servers), `pr-logs`, `pr-media` |
 | Older prebuilt games | `E:\horizon-builds\prebuilt-87c2178` (the `ringworld-dev` instance's) and `prebuilt-a1b8c3e` |
 | Horizon in WSL (PR checks) | distro `horizon-build` (Ubuntu 22.04) at `E:\WSL\horizon-build`, disk capped at 250 GB; `~/horizon`, Python 3.12 at `~/bin/python3` (uv), Rust in `~/.cargo` |
 | Launcher | `%LOCALAPPDATA%\Programs\Horizon Launcher\horizon-launcher.exe` (not on PATH), 0.2.111 or newer |
-| Launcher's versions | `%APPDATA%\horizon-launcher\versions`: `developer-22cba993…` is the pinned engine; every build adds a `native-0775370-<hash>` (~1 GB) |
+| Launcher's versions | `%APPDATA%\horizon-launcher\versions`: `nightly-2026-12-23-4d72ee1` is the pinned engine; every build adds a `native-4d72ee1-<hash>` (~0.7 GB) |
 | Instances | `ringworld-main`: tests. `ringworld-dev`: the user's own worlds on Minecraft 26.3 (`native-87c2178-…`); **never** build into it, start it or open its worlds, a 26.3 world opened in 26.4.1 is probably upgraded for good |
 
 D: is a slow SMR hard drive; E: is NVMe. `E:\horizon-builds`, `E:\horizon`, `~\.cargo`, `~\.rustup` and
@@ -23,14 +23,14 @@ D: is a slow SMR hard drive; E: is NVMe. `E:\horizon-builds`, `E:\horizon`, `~\.
 ## The mod
 
 - Native mod (`[native]` in `horizon-mod.toml`), pinned to an exact Horizon commit. The version players can use must be a
-  nightly or release; `0775370` is main on 2026-12-22, which only this PC has as a developer build.
+  nightly or release: since 2026-12-24 it is the nightly of 2026-12-23 (`4d72ee1`).
 - **Unit tests:** `bash tools/test.sh [mod folder] [test]` (~15 s, 6 jobs; `JOBS=` changes it). It tests a copy in
   `E:\horizon-builds\mod-test-src`, with `horizon-mod-api` pointed at `E:/horizon`. With the game's own biome table it also runs the `the_games_…` tests. Pure modules
   (geometry, settings, planner, noise mapping) must stay testable without the game.
 - **Build:** commit, then `bash tools/build.sh` (~70 s): it builds the committed HEAD into `ringworld-main` and prints the
   version's name. The detail is in `%APPDATA%\horizon-launcher\native\build.log`. Several mods go together: `bash tools/build.sh "$PWD" <companion folder>…`,
   each from its own committed HEAD. `tools/dev-build.ps1` is the older script for `ringworld-dev`; don't use it for this pin.
-- **Play for a test:** `bash tools/play.sh native-0775370-<hash> [--world NAME]`, always **by name** (without `--version` the
+- **Play for a test:** `bash tools/play.sh native-4d72ee1-<hash> [--world NAME]`, always **by name** (without `--version` the
   launcher started the base without the mod), then drive it with `E:\horizon\target\fast\horizon-ctl.exe` (`status`,
   `state`, `command`, `click-at`, `screenshot`…; `--help` lists all). One game at a time.
 - `horizon-ctl open` makes normal worlds; rings are made through Create New World. Clicks are in GUI pixels: a third of
@@ -45,7 +45,7 @@ and they use `ringworld::api` (`src/api.rs`) and nothing else of it. A mod id ca
 ### Mixins
 
 - A `[[native.mixin]]` reaches any non-generic function of the game crate `horizon_client`
-  (`crates/horizon-client/src/game/`) that is in `functions.json` (`prebuilt-0775370`). The library modules (`vanillagen`,
+  (`crates/horizon-client/src/game/`) that is in `functions.json` (any `prebuilt-*`, or the nightly's `sdk-<commit>` release). The library modules (`vanillagen`,
   `lod`, `save`, …) are `horizon_client_lib` and mostly not there; lower crates need
   `#[horizon_mod_api_macros::replaceable]` upstream. A function that takes `self` by value can't be targeted.
 - A RETURN mixin can't sit on a body with `?` or closures; OVERWRITE the body instead when it is small.
@@ -79,8 +79,14 @@ dedicated-server SDK, which nightlies publish and our local prebuilt doesn't hav
 
 ## Moving the pin
 
-To a **nightly**: change `[native] horizon` (and the API in `Cargo.toml` with `cargo horizon-mod update`), re-read every mixin
-target at the new commit, re-pin the fingerprints, run the unit tests and build with `ENGINE=nightly-…`.
+To a **nightly** (took minutes for `4d72ee1`):
+
+1. `horizon-launcher install nightly-…`, then `horizon-launcher prepare --minecraft E:\horizon-builds\mc-<version> --version nightly-…`.
+2. `[native] horizon` in all three mods' `horizon-mod.toml`, `ENGINE` in `tools/build.sh`, and `E:\horizon` on that commit (the unit
+   tests use its API). `mixins` only when `REV` in `crates/horizon-mod-package/src/mixins_tool.rs` changed.
+3. `tools/test.sh` for each mod, commit, `tools/build.sh`. The launcher fetches the nightly's SDK (~300 MB). An E_FINGERPRINT error
+   means an overwritten function changed: read it again before pinning the new value.
+4. A new Minecraft version too? Go through [MINECRAFT-UPDATES.md](MINECRAFT-UPDATES.md).
 
 To a **commit of main** without a nightly (how `0775370` was made; needs s&box closed, ~1.5 h):
 

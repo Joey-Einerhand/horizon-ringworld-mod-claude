@@ -11,7 +11,7 @@ capabilities = ["registries"]
 
 [native]
 game = "26.4.1"
-horizon = "0775370d08e7ba95715bb9f90453b9b7ce1705e8"
+horizon = "4d72ee15124290ff73153c4e6ae696e730b69484"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 # The ring's shape in the world generator: a ring world's Overworld final_density, bounded by the

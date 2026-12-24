@@ -103,11 +103,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       the short way round. Checked with a bot that got the ring on joining, and with a client made to ignore its own
       ring; not with two real game clients at once.
 - [x] Far terrain shows what players built outside the band (2026-12-23, `src/ring/builds.rs`), in columns up to 16
-      blocks wide; and what they built past the seam, on every lap (`src/ring/laps.rs`). The second works round an
-      engine bug: `Streaming::set_alias` at level open sets the alias before `begin_plan_update` compares it, so
-      `lod_alias` stays empty and far terrain past the seam came without saved builds. Reported 2026-12-23 as
-      [#27408](https://github.com/horizon-rust/horizon/issues/27408), fixed in
-      [PR #27503](https://github.com/horizon-rust/horizon/pull/27503), merged 2026-12-23; once the pin has it, the workaround can go.
+      blocks wide; and what they built past the seam, on every lap (`src/ring/laps.rs`). The second was an
+      engine bug, [#27408](https://github.com/horizon-rust/horizon/issues/27408), fixed in our
+      [PR #27503](https://github.com/horizon-rust/horizon/pull/27503); the mod's workaround went on 2026-12-24.
 - [x] A real dedicated server (2026-12-23): `level-type=ringworld:ringworld` with the sizes of `config/ringworld.properties`
       made an 8192 × 192 ring, and a player who joined saw it overhead with `horizon-lod-distance` 512. An old ring is
       refused there too. `docs/DEVELOPMENT.md` says how to run one.
@@ -118,11 +116,8 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       index, no death markers. The seed is now read from any open level.
 - [x] Wardens on a copy (2026-12-23): two laps on, a warden heard a player across the seam, walked over it and killed
       them; from behind glass its sonic boom crossed the seam (10 damage and a push away).
-- [ ] **On main, a change logged at a stored position doesn't reach a player on another lap** (crops growing past the
-      seam stayed at age 0 on the client): `Hub::chunk_holders` looks a chunk up by its stored key, but each player was
-      sent it under their own. No mixin can reach it. Fix: Horizon PR #27014 (issue #27013), merged 2026-12-23 as 8d70f20807d. Needs an engine pin at or after it.
-      Since 2026-12-24 there is a nightly with it: 2026-12-23 (`4d72ee1`). It has #27503 as well.
-      To do: move the pin, check crops past the seam, and take the note out of the README.
+- [x] Crops past the seam (2026-12-24): changes logged at a stored position now reach players on other laps, since
+      Horizon PR #27014. The mods moved to the nightly of 2026-12-23 (`4d72ee1`); 9 of 9 crops grew on screen there.
 - [x] Abandoned camps follow their biome's box (2026-12-22): those of the trimmed biomes are off by default.
 
 ---

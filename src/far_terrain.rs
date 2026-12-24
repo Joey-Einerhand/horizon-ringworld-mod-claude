@@ -4,10 +4,9 @@
 // the wall top on the rims, the generator's own inside, and outside the band void, or what the save
 // has where players built (`ring::builds`).
 //
-// Every request goes to the stored lap here (`ring::laps`). The engine means to do that
-// (`Streaming::lod_source`, the chunk alias), but a level that opens with its alias never hands it to
-// far terrain, so past the seam it drew the generator's land without anything players built. Narrow
-// far cells it samples at a density step on its own (`lod_grid`).
+// The engine sends requests past the seam to the stored copy (`Streaming::lod_source`, the chunk
+// alias) and samples narrow far cells at a density step on their own (`lod_grid`), so neither is
+// done here.
 
 use horizon_client::{
     lod::{Column, Span, Surface},
@@ -19,7 +18,6 @@ use mod_ringworld::generator::{
     ring_circumference,
 };
 use mod_ringworld::ring::builds::{Builds, Saved};
-use mod_ringworld::ring::laps::{Laps, stored};
 use horizon_client::save::{SaveDir, far_changes::Changed};
 use horizon_core::nbt::Tag;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -135,18 +133,14 @@ impl Outside {
         let Some(save) = self.save.upgrade() else {
             return false;
         };
-        self.index.has(&Level(&save), on_stored_lap(x) >> 4, z >> 4)
+        let x = ring_circumference().map_or(x, |around| x.rem_euclid(around));
+        self.index.has(&Level(&save), x >> 4, z >> 4)
     }
     /// Whether any chunk under the square of `size` blocks from (`x`, `z`) is.
     fn any(&self, x: i32, z: i32, size: i32) -> bool {
         let far = |from: i32| (from >> 4..=(from + size - 1) >> 4).map(|c| c * 16);
         far(z).any(|z| far(x).any(|x| self.has(x, z)))
     }
-}
-
-/// Block X on the stored lap (itself, when the world isn't a ring).
-fn on_stored_lap(x: i32) -> i32 {
-    ring_circumference().map_or(x, |around| stored(x, around))
 }
 
 struct Level<'a>(&'a SaveDir);
@@ -204,7 +198,6 @@ impl LodSource for RingSource {
             blocks: self.blocks.clone(),
             builds: self.builds.clone(),
             void: Vec::new(),
-            laps: Laps::default(),
         })
     }
     fn keeps_observed(&self) -> bool {
@@ -219,7 +212,6 @@ struct RingSampler {
     builds: Arc<Outside>,
     /// Untouched chunks asked for outside the band, answered empty at the next drain.
     void: Vec<(i32, i32)>,
-    laps: Laps,
 }
 
 impl RingSampler {
@@ -246,21 +238,6 @@ impl RingSampler {
             .find(|(name, _)| *name == block)
             .or(blocks.first())
             .map_or(BlockStateId(0), |b| b.1)
-    }
-
-    /// The tile's columns from the stored lap: at once, or one by one where it crosses the seam.
-    fn stored_grid(&mut self, x: i32, z: i32, stride: i32, side: usize) -> Vec<Column> {
-        let at = |i: usize| x + i as i32 * stride;
-        let first = on_stored_lap(x);
-        if on_stored_lap(at(side - 1)) - first == at(side - 1) - x {
-            return self.inner.grid(first, z, stride, side);
-        }
-        if stride > SAVED_WIDTH {
-            // The generator's alone, which repeats every lap.
-            return self.inner.grid(x, z, stride, side);
-        }
-        let cells = (0..side * side).map(|index| (at(index % side), z + (index / side) as i32 * stride));
-        cells.map(|(x, z)| self.inner.reduced_column(on_stored_lap(x), z, stride)).collect()
     }
 
     /// Whether the square of `width` blocks from (`x`, `z`) is outside the band with nothing built there.
@@ -334,7 +311,6 @@ impl LodSampler for RingSampler {
             blocks: self.blocks.clone(),
             builds: self.builds.clone(),
             void: Vec::new(),
-            laps: Laps::default(),
         }))
     }
     fn request_detail(&mut self, chunks: &[(i32, i32)], center: [i32; 2]) {
@@ -344,11 +320,7 @@ impl LodSampler for RingSampler {
             far_outside(cz * 16, cz * 16 + 15) && !self.builds.has(cx * 16, cz * 16)
         });
         self.void.extend(void);
-        let Some(around) = ring_circumference() else {
-            return self.inner.request_detail(&chunks, center);
-        };
-        let chunks = self.laps.ask(&chunks, center[0] >> 4, around / 16);
-        self.inner.request_detail(&chunks, [stored(center[0], around), center[1]]);
+        self.inner.request_detail(&chunks, center);
     }
     fn drain_details(&mut self) -> Vec<LodDetail> {
         let details = self.inner.drain_details();
@@ -357,21 +329,12 @@ impl LodSampler for RingSampler {
             let empty: Arc<[Column; 256]> = Arc::new(std::array::from_fn(|_| Column::default()));
             out.extend(self.void.drain(..).map(|key| (key, empty.clone())));
         }
-        for (key, columns) in details {
-            let columns = self.fix_chunk(key, columns);
-            match ring_circumference() {
-                Some(around) => {
-                    let places = self.laps.answer(key, around / 16);
-                    out.extend(places.into_iter().map(|at| (at, columns.clone())));
-                }
-                None => out.push((key, columns)),
-            }
-        }
+        out.extend(details.into_iter().map(|(key, columns)| (key, self.fix_chunk(key, columns))));
         out
     }
     fn observed(&mut self, key: (i32, i32), columns: &Arc<[Column; 256]>) {
         // A loaded chunk: the chunk pass has shaped it already.
-        self.inner.observed((on_stored_lap(key.0 * 16) >> 4, key.1), columns);
+        self.inner.observed(key, columns);
     }
     fn set_approximate(&mut self, approximate: bool) {
         self.inner.set_approximate(approximate);
@@ -380,21 +343,21 @@ impl LodSampler for RingSampler {
         if self.untouched(x, z, 1) {
             return None;
         }
-        let column = Column::from_surface(self.inner.sample(on_stored_lap(x), z));
+        let column = Column::from_surface(self.inner.sample(x, z));
         self.fix(x, z, column, Way::Column).surface
     }
     fn column(&mut self, x: i32, z: i32) -> Column {
         if self.untouched(x, z, 1) {
             return Column::default();
         }
-        let column = self.inner.column(on_stored_lap(x), z);
+        let column = self.inner.column(x, z);
         self.fix(x, z, column, Way::Column)
     }
     fn reduced_column(&mut self, x: i32, z: i32, width: i32) -> Column {
         if self.untouched(x, z, width) {
             return Column::default();
         }
-        let column = self.inner.reduced_column(on_stored_lap(x), z, width);
+        let column = self.inner.reduced_column(x, z, width);
         self.fix(x + width / 2, far_cell_z(z, width), column, Way::Column)
     }
     fn grid(&mut self, x: i32, z: i32, stride: i32, side: usize) -> Vec<Column> {
@@ -408,7 +371,7 @@ impl LodSampler for RingSampler {
             }
             void
         } else {
-            self.stored_grid(x, z, stride, side)
+            self.inner.grid(x, z, stride, side)
         };
         columns
             .into_iter()
@@ -421,7 +384,7 @@ impl LodSampler for RingSampler {
                 }
                 // Its saved blocks: the tile's own column may be the generator's.
                 if stride <= SAVED_WIDTH && self.builds.has(x, z) {
-                    return self.inner.reduced_column(on_stored_lap(x), z, stride);
+                    return self.inner.reduced_column(x, z, stride);
                 }
                 Column::default()
             })

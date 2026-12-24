@@ -40,7 +40,6 @@ small ring is best with fewer of them.
 ## Living on the ring
 
 - The seam where the ring closes can't be seen or felt. Builds, mobs, redstone, water and maps carry on across it.
-  One known problem: crops past the seam can look as if they don't grow until a newer Horizon build is used.
 - X keeps counting up as you go round: on the default ring, X 100 and X 16484 are the same place.
 - Compasses point the short way round.
 - You can climb the walls, build on them, go over them, and dig out through the bottom. Outside is only the void.
