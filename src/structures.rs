@@ -35,12 +35,7 @@ const NEAR_TREASURE: f64 = 4.0;
 fn reach(id: &str) -> f64 {
     match id {
         "minecraft:buried_treasure" => NEAR_TREASURE,
-        "minecraft:mineshaft"
-        | "minecraft:mineshaft_mesa"
-        | "minecraft:stronghold"
-        | "minecraft:ancient_city"
-        | "minecraft:trial_chambers"
-        | "minecraft:trail_ruins" => NEAR_UNDERGROUND,
+        _ if crate::create::catalog::buried(id) => NEAR_UNDERGROUND,
         _ => NEAR,
     }
 }
@@ -172,7 +167,7 @@ impl Sets {
                 .flatten()
                 .filter_map(|s| s["structure"].as_str())
                 .map(|s| if s.contains(':') { s.to_owned() } else { format!("minecraft:{s}") })
-                .filter(|s| !crate::create::catalog::NOT_OVERWORLD_STRUCTURES.contains(&s.as_str()))
+                .filter(|s| !crate::create::catalog::elsewhere(s))
                 .collect();
             let p = &set["placement"];
             let int = |key: &str| p[key].as_i64().unwrap_or(0) as i32;

@@ -103,7 +103,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       the short way round. Checked with a bot that got the ring on joining, and with a client made to ignore its own
       ring; not with two real game clients at once.
 - [x] Far terrain shows what players built outside the band (2026-12-23, `src/ring/builds.rs`), in columns up to 16
-      blocks wide; and what they built past the seam, on every lap (`src/ring/laps.rs`). The second was an
+      blocks wide; and what they built past the seam, on every lap. The second was an
       engine bug, [#27408](https://github.com/horizon-rust/horizon/issues/27408), fixed in our
       [PR #27503](https://github.com/horizon-rust/horizon/pull/27503); the mod's workaround went on 2026-12-24.
 - [x] A real dedicated server (2026-12-23): `level-type=ringworld:ringworld` with the sizes of `config/ringworld.properties`
@@ -118,6 +118,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       them; from behind glass its sonic boom crossed the seam (10 damage and a push away).
 - [x] Crops past the seam (2026-12-24): changes logged at a stored position now reach players on other laps, since
       Horizon PR #27014. The mods moved to the nightly of 2026-12-23 (`4d72ee1`); 9 of 9 crops grew on screen there.
+- [x] Minecraft updates (2026-12-24): biomes and structures the mod has never heard of get their box (on), group, stretch or
+      start, Atlas name and marker from the game's data. Worlds saved before keep their ring as it was. A unit test names what
+      is new after an update, and `docs/MINECRAFT-UPDATES.md` lists what to decide then. 26.4.1 brought Ice Caves only.
 - [x] Abandoned camps follow their biome's box (2026-12-22): those of the trimmed biomes are off by default.
 
 ---

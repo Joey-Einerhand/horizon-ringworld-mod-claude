@@ -106,9 +106,11 @@ pub struct Plan {
 
 /// Which layer a structure takes up: starts of one layer keep apart, layers may overlap.
 fn layer(id: &str) -> u8 {
-    match id.rsplit(':').next().unwrap_or(id) {
-        "mineshaft" | "mineshaft_mesa" | "stronghold" | "ancient_city" | "trial_chambers" => 1,
-        _ => 0,
+    match id {
+        // Shallow: kept clear of what stands above them. Saved worlds count on it: a plan is made anew
+        // each time a world opens and must come out the same.
+        "minecraft:trail_ruins" | "minecraft:buried_treasure" => 0,
+        _ => u8::from(crate::create::catalog::buried(id)),
     }
 }
 

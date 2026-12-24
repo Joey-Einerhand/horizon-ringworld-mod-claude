@@ -113,7 +113,7 @@ impl Entry {
         self.ranges.map(|[a, b]| (a + b) / 2.0)
     }
 
-    fn surface(&self) -> bool {
+    pub fn surface(&self) -> bool {
         self.depth[0] <= 0.0 && self.depth[1] >= 0.0
     }
 

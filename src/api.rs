@@ -131,6 +131,11 @@ impl Structure {
     }
 }
 
+/// Whether structures `id` lie under the ground, out of sight.
+pub fn is_buried(id: &str) -> bool {
+    crate::create::catalog::buried(id)
+}
+
 /// The structures known within `radius` blocks of `pos`, nearest first: those planned, and those in
 /// chunks the world has generated or that were surveyed.
 pub fn structures_near(pos: [f64; 3], radius: f64) -> Vec<Structure> {

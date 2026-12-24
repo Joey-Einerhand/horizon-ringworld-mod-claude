@@ -25,7 +25,7 @@ const fn kind(label: &'static str, icon: &'static str, colour: &'static str, nam
     Kind { label, icon, colour, names }
 }
 
-/// The last is for every structure no other names (a data pack's, say).
+/// The last is for every structure no other names: a data pack's, or one newer than this list.
 pub const KINDS: [Kind; 13] = [
     kind("Villages", "house", "yellow", &["village"]),
     kind("Abandoned camps", "house", "brown", &["abandoned_camp"]),
@@ -139,14 +139,9 @@ mod tests {
     }
 
     #[test]
-    fn every_overworld_structure_of_the_game_has_a_kind() {
-        // Minecraft 26.4.1's.
-        let all = "abandoned_camp_forest ancient_city buried_treasure desert_pyramid igloo jungle_pyramid \
-            mansion mineshaft mineshaft_mesa monument ocean_ruin_cold ocean_ruin_warm pillager_outpost \
-            ruined_portal ruined_portal_desert ruined_portal_jungle ruined_portal_mountain ruined_portal_ocean \
-            ruined_portal_swamp shipwreck shipwreck_beached stronghold swamp_hut trail_ruins trial_chambers \
-            village_desert village_plains village_savanna village_snowy village_taiga";
-        for name in all.split_whitespace() {
+    fn every_structure_gone_through_has_a_kind() {
+        let versions = crate::create::known::VERSIONS;
+        for name in versions.iter().flat_map(|v| v.structures.split_whitespace()) {
             assert_ne!(kind_of(&format!("minecraft:{name}")), KINDS.len() - 1, "{name}");
         }
     }

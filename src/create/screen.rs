@@ -304,10 +304,10 @@ fn ids(kind: Kind, cat: &Catalog) -> &[String] {
     }
 }
 
-fn group_of(kind: Kind, id: &str) -> &'static str {
+fn group_of(kind: Kind, cat: &Catalog, id: &str) -> &'static str {
     match kind {
-        Kind::Biome => catalog::biome_group(id),
-        Kind::Structure => catalog::structure_group(id),
+        Kind::Biome => cat.biome_group(id),
+        Kind::Structure => cat.structure_group(id),
     }
 }
 
@@ -319,7 +319,7 @@ fn list_items(list: [f32; 4], kind: Kind, cat: &Catalog) -> (Vec<Placed>, f32) {
     let mut out = Vec::new();
     let mut y = list[1];
     for group in groups(kind) {
-        let members: Vec<&String> = ids(kind, cat).iter().filter(|id| group_of(kind, id) == *group).collect();
+        let members: Vec<&String> = ids(kind, cat).iter().filter(|id| group_of(kind, cat, id) == *group).collect();
         if members.is_empty() {
             continue;
         }
@@ -919,7 +919,7 @@ pub fn mouse_pressed(host: &dyn ClientHost, id: &str, rect: [f32; 4], at: [f32; 
             }
             Hit::SetAll(kind, group, t) => {
                 let members: Vec<String> =
-                    ids(kind, &cat).iter().filter(|id| group_of(kind, id) == group).cloned().collect();
+                    ids(kind, &cat).iter().filter(|id| group_of(kind, &cat, id) == group).cloned().collect();
                 for id in members {
                     set_entry(&mut e.opts, kind, &id, t);
                 }

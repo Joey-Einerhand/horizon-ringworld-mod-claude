@@ -720,7 +720,8 @@ fn world_options(world_root: &Path) -> Option<crate::create::options::RingOption
         .join(crate::MOD_ID)
         .join(crate::preset::OPTIONS_FILE);
     if let Ok(text) = std::fs::read_to_string(&saved) {
-        return Some(crate::create::options::RingOptions::decode(&text));
+        let catalog = crate::create::catalog::get();
+        return Some(crate::create::options::RingOptions::decode_saved(&text, &catalog));
     }
     if has_overworld_chunks(world_root) {
         return None;

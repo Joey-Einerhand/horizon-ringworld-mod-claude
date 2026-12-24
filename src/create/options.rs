@@ -345,6 +345,30 @@ impl RingOptions {
         }
         o
     }
+
+    /// The options a world was saved with. What Minecraft has added since the world was made keeps the
+    /// ring as it is: a new biome is never (a stretch for it would move every other), a new structure
+    /// comes by chance, in land not generated yet, as in vanilla.
+    pub fn decode_saved(text: &str, catalog: &super::catalog::Catalog) -> Self {
+        let mut o = Self::decode(text);
+        let map = parse_properties(text);
+        // Saved with every box, or (before 14 December 2026, on Minecraft 26.3) with the changed ones.
+        let every_box = map.get("biomeDefaults").is_some_and(|v| v.trim() != "1")
+            && map.iter().any(|(k, v)| {
+                k.strip_prefix("biome.").is_some_and(|id| Tri::from_key(v.trim()) == Some(default_biome(id)))
+            });
+        let first = &super::known::VERSIONS[0];
+        let had = |kind: &str, list: &str, id: &str| {
+            map.contains_key(&format!("{kind}.{id}")) || (!every_box && super::known::lists([list], id))
+        };
+        for id in catalog.biomes.iter().filter(|id| !had("biome", first.biomes, id)) {
+            o.set_biome(id, Tri::Never);
+        }
+        for id in catalog.structures.iter().filter(|id| !had("structure", first.structures, id)) {
+            o.set_structure(id, Tri::Chance);
+        }
+        o
+    }
 }
 
 /// The walls' thickness.
@@ -388,6 +412,29 @@ mod tests {
             o.set_size(size);
             assert_eq!(o.problem(), None, "{size:?}");
         }
+    }
+
+    #[test]
+    fn a_saved_ring_stays_as_it_was_when_the_game_adds_biomes_and_structures() {
+        let ids = |list: &[&str]| list.iter().map(|n| format!("minecraft:{n}")).collect::<Vec<_>>();
+        let mut catalog = super::super::catalog::Catalog::default();
+        catalog.biomes = ids(&["plains", "taiga", "ice_caves", "glass_dunes"]);
+        catalog.structures = ids(&["igloo", "kiln"]);
+        let full = "biomeDefaults=2\nbiome.minecraft\\:plains=always\nbiome.minecraft\\:taiga=never\n\
+            biome.minecraft\\:ice_caves=always\nstructure.minecraft\\:igloo=always\n";
+        let o = RingOptions::decode_saved(full, &catalog);
+        assert_eq!(o.biome("minecraft:ice_caves"), Tri::Always);
+        assert_eq!(o.biome("minecraft:glass_dunes"), Tri::Never);
+        assert_eq!(o.structure("minecraft:igloo"), Tri::Always);
+        assert_eq!(o.structure("minecraft:kiln"), Tri::Chance);
+        // From before every box was saved: Minecraft 26.3's biomes are as they were, Ice Caves is new.
+        let o = RingOptions::decode_saved("size=default\nbiome.minecraft\\:taiga=never\n", &catalog);
+        assert_eq!(o.biome("minecraft:plains"), Tri::Always);
+        assert_eq!(o.biome("minecraft:taiga"), Tri::Never);
+        assert_eq!(o.biome("minecraft:ice_caves"), Tri::Never);
+        assert_eq!(o.structure("minecraft:igloo"), Tri::Always);
+        // A new world has it all.
+        assert_eq!(RingOptions::decode("size=default\n").biome("minecraft:glass_dunes"), Tri::Always);
     }
 
     #[test]
