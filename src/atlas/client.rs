@@ -291,14 +291,12 @@ impl Screen {
             "Add marker"
         };
         let (w, h) = (self.width, self.height);
-        let y = h - BAND_H + (BAND_H - BUTTON_H) / 2.0;
         let mid = (w / 2.0).floor();
         let show = |shown: bool, rect: [f32; 4]| if shown { rect } else { HIDDEN };
         let c = self.confirming || self.merge.is_some();
         let linked = LINKED.lock().unwrap().len() > 1;
         if let Some(b) = self.widgets.button_mut(self.unlink) {
-            // Beside Exit, clear of the centred buttons and the corner checkboxes.
-            b.rect = show(!c && linked, [72.0, y, 54.0, BUTTON_H]);
+            b.rect = show(!c && linked, bar(w, h).unlink);
         }
         let m = self.merge.as_ref().map(|d| (d.take, d.keep_duplicates));
         let (px, py) = (mid - 110.0, (h - BAND_H) / 2.0 - 30.0);
@@ -326,13 +324,13 @@ impl Screen {
         }
         if let Some(b) = self.widgets.button_mut(self.add) {
             b.label = Text::literal(label);
-            b.rect = show(!c, [mid - 110.0, y, 84.0, BUTTON_H]);
+            b.rect = show(!c, bar(w, h).add);
         }
         if let Some(b) = self.widgets.button_mut(self.find) {
-            b.rect = show(!c, [mid - 22.0, y, 64.0, BUTTON_H]);
+            b.rect = show(!c, bar(w, h).find);
         }
         if let Some(b) = self.widgets.button_mut(self.reset) {
-            b.rect = show(!c, [mid + 46.0, y, 64.0, BUTTON_H]);
+            b.rect = show(!c, bar(w, h).reset);
             // Beside a marker's own button it is the marker's too: track it.
             b.label = Text::literal(match self.selected.or(self.picked) {
                 Some(id) if hud::tracked() == Some(id) => "Untrack",
@@ -341,7 +339,7 @@ impl Screen {
             });
         }
         if let Some(b) = self.widgets.button_mut(self.exit) {
-            b.rect = show(!c, [8.0, y, 60.0, BUTTON_H]);
+            b.rect = show(!c, bar(w, h).exit);
         }
         let confirm = self.confirming;
         if let Some(b) = self.widgets.button_mut(self.confirm_yes) {
@@ -1708,9 +1706,57 @@ fn want_base(host: &dyn ClientHost) {
     map::want(base, &order);
 }
 
-/// The Quality slider: its label above, a track with three stops, right of the centred buttons.
+/// The Quality slider: its label above, a track with three stops.
 fn lod_rect(w: f32, h: f32) -> [f32; 4] {
-    [(w / 2.0).floor() + 118.0, h - BAND_H + 14.0, 52.0, 14.0]
+    bar(w, h).quality
+}
+
+/// Where everything along the bottom goes on a screen `w` by `h`; the checkboxes are `toggle_rects`.
+struct Bar {
+    exit: [f32; 4],
+    unlink: [f32; 4],
+    add: [f32; 4],
+    find: [f32; 4],
+    reset: [f32; 4],
+    quality: [f32; 4],
+    /// Quality and Unlink stand above the band, for want of room in it.
+    above: bool,
+}
+
+/// All in the band where it fits: Exit and Unlink left, the three buttons centred, Quality right of them.
+/// On a narrower screen (half a split one, a small window, a big GUI scale) Quality and Unlink go above
+/// the band's left end, and the three buttons share what Exit and the checkboxes leave.
+fn bar(w: f32, h: f32) -> Bar {
+    let y = h - BAND_H + (BAND_H - BUTTON_H) / 2.0;
+    let mid = (w / 2.0).floor();
+    let above = w < 488.0;
+    if !above {
+        return Bar {
+            exit: [8.0, y, 60.0, BUTTON_H],
+            unlink: [72.0, y, 54.0, BUTTON_H],
+            add: [mid - 110.0, y, 84.0, BUTTON_H],
+            find: [mid - 22.0, y, 64.0, BUTTON_H],
+            reset: [mid + 46.0, y, 64.0, BUTTON_H],
+            quality: [mid + 118.0, h - BAND_H + 14.0, 52.0, 14.0],
+            above,
+        };
+    }
+    let (left, right) = (52.0, w - 66.0);
+    let all = (right - left).min(220.0);
+    let x = (mid - all / 2.0).max(left).min(right - all).floor();
+    // Shares of the buttons' own widths, which their labels fit.
+    let add = ((all - 8.0) * 0.4).floor();
+    let find = ((all - 8.0) * 0.28).floor();
+    let reset = all - 8.0 - add - find;
+    Bar {
+        exit: [8.0, y, 40.0, BUTTON_H],
+        unlink: [84.0, h - BAND_H - 24.0, 54.0, BUTTON_H],
+        add: [x, y, add, BUTTON_H],
+        find: [x + add + 4.0, y, find, BUTTON_H],
+        reset: [x + add + find + 8.0, y, reset, BUTTON_H],
+        quality: [12.0, h - BAND_H - 18.0, 52.0, 14.0],
+        above,
+    }
 }
 
 fn lod_stop_x(r: [f32; 4], k: i32) -> f32 {
@@ -1736,7 +1782,11 @@ fn draw_lod(draw: &mut dyn DrawContext, w: f32, h: f32, mouse: [f32; 2]) {
     let hover = lod_hit(w, h, mouse);
     let tw = draw.text_width("Quality");
     let cx = (lod_stop_x(r, 0) + lod_stop_x(r, 2)) / 2.0;
-    draw.text("Quality", [(cx - tw / 2.0).round(), h - BAND_H + 4.0], 0xFF202024, false);
+    if bar(w, h).above {
+        // On the map, so with the band's colour behind it, laid on thicker to read on any land.
+        draw.fill([r[0] - 6.0, r[1] - 13.0, r[2] + 20.0, r[3] + 16.0], 0xC0DCDCE4);
+    }
+    draw.text("Quality", [(cx - tw / 2.0).round(), r[1] - 10.0], 0xFF202024, false);
     let y = r[1] + r[3] / 2.0;
     let (x0, x1) = (lod_stop_x(r, 0), lod_stop_x(r, 2));
     draw.fill([x0, y - 1.0, x1 - x0, 2.0], 0xFF404048);
@@ -1751,4 +1801,35 @@ fn draw_lod(draw: &mut dyn DrawContext, w: f32, h: f32, mouse: [f32; 2]) {
     draw.fill([x - 3.0, y - 5.0, 6.0, 10.0], 0xFF7FE8A0);
     let label = format!("{}", current + 1);
     draw.text(&label, [r[0] + r[2] + 2.0, y - 4.0], 0xFF202024, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Vanilla never makes a GUI narrower than 320.
+    #[test]
+    fn nothing_along_the_bottom_overlaps() {
+        for w in 320..=1000 {
+            let (w, h) = (w as f32, 240.0);
+            let b = bar(w, h);
+            let checks = toggle_area(toggle_rects(w, h)[0].0);
+            let checks = [checks[0], h - BAND_H, w - checks[0], BAND_H];
+            // The slider with its label over it and its number behind it.
+            let quality = [b.quality[0], b.quality[1] - 10.0, b.quality[2] + 8.0, b.quality[3] + 10.0];
+            let all = [b.exit, b.unlink, b.add, b.find, b.reset, quality, checks];
+            for (i, p) in all.iter().enumerate() {
+                assert!(p[0] >= 0.0 && p[0] + p[2] <= w && p[1] + p[3] <= h, "{w}: {i} off the screen");
+                for (j, q) in all.iter().enumerate().skip(i + 1) {
+                    let apart = p[0] + p[2] <= q[0]
+                        || q[0] + q[2] <= p[0]
+                        || p[1] + p[3] <= q[1]
+                        || q[1] + q[3] <= p[1];
+                    assert!(apart, "{w}: {i} {p:?} and {j} {q:?}");
+                }
+            }
+            // "Remove marker" and "Find self" in the game's font.
+            assert!(b.add[2] >= 76.0 && b.find[2] >= 50.0 && b.reset[2] >= 60.0, "{w}: labels");
+        }
+    }
 }
