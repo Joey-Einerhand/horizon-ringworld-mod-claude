@@ -159,6 +159,19 @@ bindings = [
     { name = "value", ty = "(u32, bool)", value = "$value" },
 ]
 
+# The render distance ends there too: on a ring under 4096 round the largest one reaches past half a lap.
+[[native.mixin]]
+id = "ring-near-reach"
+target = "horizon_client::game::integrated::Integrated::set_distances"
+kind = "MODIFY_VARIABLE"
+variable = { name = "render", ordinal = 0, at = "LOAD", parameter = true }
+ordinal = 0
+require = 1
+helper = "src/mixins/near_reach.rs"
+bindings = [
+    { name = "render", ty = "i32", value = "$value" },
+]
+
 # A guest's compasses: a needle points at the copy of its target nearest the player, by the level's
 # chunk alias. A guest's level has none (its chunks come at the player's own laps), so the needle's
 # is made from the ring the host told it (src/atlas/net.rs, `RingInfo`).

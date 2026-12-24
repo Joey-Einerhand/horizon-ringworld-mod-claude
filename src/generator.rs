@@ -485,6 +485,17 @@ pub fn far_reach() -> Option<u32> {
     Some(half_lap(circumference))
 }
 
+/// How far the open ring's world may load chunks round a player, in chunks. A chunk is stored once for all
+/// laps, so past half a lap one chunk would have to stand both ahead and behind: it went missing, and stayed
+/// missing. The window asks one chunk more than the world loads.
+pub fn near_reach() -> Option<i32> {
+    ring_circumference().map(near_reach_of)
+}
+
+fn near_reach_of(circumference: i32) -> i32 {
+    half_lap(circumference) as i32 - 2
+}
+
 fn half_lap(circumference: i32) -> u32 {
     (circumference / 32).unsigned_abs()
 }
@@ -1054,6 +1065,16 @@ mod tests {
 
 #[cfg(test)]
 mod fade_tests {
+    #[test]
+    fn no_chunk_is_near_twice() {
+        for circumference in [2048, 2304, 4096] {
+            // The window's radius, both ways and the chunk between.
+            let across = 2 * (super::near_reach_of(circumference) + 1) + 1;
+            assert!(across < circumference / 16, "{circumference}: {across}");
+        }
+        assert!(super::near_reach_of(4352) > 128);
+    }
+
     #[test]
     fn pieces_reaching_a_rim_are_not_clear() {
         let inside = [-100, 100];
