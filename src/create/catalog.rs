@@ -372,7 +372,7 @@ pub mod tests {
         let belt = crate::belt::Belt::plan(&overworld_table(&root), &opts, 16384, 5);
         assert!(belt.segment_of("minecraft:glass_dunes").is_some());
         assert!(belt.segments.iter().any(|s| s.cave.as_deref() == Some("minecraft:honey_caves")));
-        let plan = crate::planner::plan(&belt, &c.structure_biomes, &opts, [-120, 119], 5);
+        let plan = crate::planner::plan(&belt, &c.structure_biomes, &opts, [-120, 119], 5, None);
         assert!(plan.homeless.is_empty() && plan.planned.len() == 2, "{plan:?}");
         std::fs::remove_dir_all(&root).unwrap();
     }

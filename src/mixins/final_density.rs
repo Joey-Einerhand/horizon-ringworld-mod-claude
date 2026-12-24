@@ -42,7 +42,11 @@ fn ring_final_density(world_root: &std::path::Path, resources: &std::path::Path,
     for (id, json) in overrides.entries("structure_sets") {
         pack_sets.push((id.to_owned(), json.to_owned()));
     }
-    for (bundle, id, json) in mod_ringworld::generator::ring_belt(world_root, resources, seed, &packs, &pack_sets) {
+    let packed = overrides.clone();
+    let mut asker = |entries: &[(String, String, String)], seed: i64| -> std::result::Result<Box<dyn FnMut(&[[i32; 2]]) -> Vec<std::collections::BTreeSet<String>>>, String> {
+        Ok(Box::new(crate::game::world_loading::rw_start_check::asker(resources, &packed, entries, seed)?))
+    };
+    for (bundle, id, json) in mod_ringworld::generator::ring_belt(world_root, resources, seed, &packs, &pack_sets, &mut asker) {
         overrides.set(&bundle, &id, json);
     }
     (overrides, warnings)

@@ -79,6 +79,12 @@ bindings = [
 # (src/mixins/default_preset.rs), it builds an Overworld generator over the ring's overrides for the
 # options screen's seed and options and samples its surface, no world made.
 [[native.module]]
+id = "start-check"
+file = "crates/horizon-client/src/game/world/world_loading.rs"
+name = "rw_start_check"
+source = "src/start_check_native.rs"
+
+[[native.module]]
 id = "seed-preview"
 file = "crates/horizon-client/src/game/world/native_title_request.rs"
 name = "rw_seed_preview"

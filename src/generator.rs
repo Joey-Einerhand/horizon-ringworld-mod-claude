@@ -589,7 +589,7 @@ pub fn preview_entries(
         FINAL_DENSITY.to_owned(),
         Shape::of(&settings).wrap(vanilla).to_string(),
     )];
-    out.extend(belt_entries(&settings, opts, resources, seed, &[], &[], false)?.out);
+    out.extend(belt_entries(&settings, opts, resources, seed, &[], &[], None)?.out);
     let noise = NoiseMap::new(&settings);
     Ok((settings, noise, out))
 }
@@ -741,6 +741,7 @@ pub fn ring_belt(
     seed: i64,
     packs: &[Option<String>],
     pack_sets: &[(String, String)],
+    asker: &mut MakeAsker<'_>,
 ) -> Vec<(String, String, String)> {
     // A dedicated server never shows the title screen that lists the biomes and structures: list
     // them here, before the world's options are saved, so it saves every box too.
@@ -758,7 +759,13 @@ pub fn ring_belt(
             crate::belt::set_current(None);
             return Ok(Vec::new());
         };
-        let built = belt_entries(&settings, &opts, resources, seed, packs, pack_sets, true)?;
+        let plan = match saved_plan(world_root) {
+            Some(text) => PlanBy::Saved(text),
+            // A ring from before plans were saved: as it was planned then, so that what stands stays known.
+            None if world_root.join(MOD_DATA).join(crate::MOD_ID).join(crate::preset::OPTIONS_FILE).is_file() => PlanBy::Biomes,
+            None => PlanBy::Game(asker),
+        };
+        let built = belt_entries(&settings, &opts, resources, seed, packs, pack_sets, Some(plan))?;
         let plan = built.plan.unwrap_or_default();
         state::debug::set_belt(format!(
             "{} segments, {} biomes left out; {} structures planned, {} with nowhere to stand",
@@ -793,6 +800,30 @@ pub struct BeltEntries {
     pub sets: BTreeMap<String, String>,
 }
 
+/// Where a world keeps what mods save with it.
+const MOD_DATA: &str = "horizon-mod-data";
+
+fn saved_plan(world_root: &Path) -> Option<String> {
+    std::fs::read_to_string(world_root.join(MOD_DATA).join(crate::MOD_ID).join(crate::planner::PLAN_FILE)).ok()
+}
+
+/// Makes an asker over worldgen overrides (`start_check_native.rs`).
+pub type MakeAsker<'a> = dyn FnMut(&[(String, String, String)], i64) -> Result<Box<crate::planner::Asker<'static>>, String> + 'a;
+
+/// How the structures of a ring are planned.
+pub enum PlanBy<'a, 'b> {
+    /// As saved with the world.
+    Saved(String),
+    /// By their biomes alone.
+    Biomes,
+    /// Where the game says they start.
+    Game(&'a mut MakeAsker<'b>),
+}
+
+/// The plan the game was last asked for and what it was for: a new world's worldgen data is put together
+/// more than once before its plan is saved.
+static ASKED: std::sync::Mutex<Option<(String, crate::planner::Plan)>> = std::sync::Mutex::new(None);
+
 /// The ring's climate, depth and terrain overrides for `settings` and `opts` and, with `structures`,
 /// its structure sets: no state of the open world is read or changed, so the seed preview builds
 /// them for a world not made yet.
@@ -803,7 +834,7 @@ pub fn belt_entries(
     seed: i64,
     packs: &[Option<String>],
     pack_sets: &[(String, String)],
-    structures: bool,
+    structures: Option<PlanBy<'_, '_>>,
 ) -> Result<BeltEntries, String> {
     {
         let path = resources.join("biome-parameters").join("overworld.json");
@@ -818,9 +849,10 @@ pub fn belt_entries(
             let vanilla = vanilla_density(resources, id, packs.get(k).and_then(|p| p.as_deref()))?;
             out.push(("densities".to_owned(), id.to_string(), belt.wrap(k, vanilla).to_string()));
         }
-        // The walls' press, through the depth both terrain and biomes read.
+        // The walls' press, through the depth both terrain and biomes read; and deep caves deep enough.
         let depth = vanilla_density(resources, DEPTH, packs.get(5).and_then(|p| p.as_deref()))?;
-        out.push(("densities".to_owned(), DEPTH.to_owned(), Shape::of(&settings).depth_wrap(depth).to_string()));
+        let depth = crate::deep::wrap(&belt, used, Shape::of(settings).depth_wrap(depth));
+        out.push(("densities".to_owned(), DEPTH.to_owned(), depth.to_string()));
         let mut preliminary = vanilla_density(resources, PRELIMINARY, packs.get(6).and_then(|p| p.as_deref()))?;
         if name_depth(&mut preliminary) > 0 {
             out.push(("densities".to_owned(), PRELIMINARY.to_owned(), preliminary.to_string()));
@@ -853,13 +885,49 @@ pub fn belt_entries(
             });
             out.push(("dimensions".to_owned(), "minecraft:overworld".to_owned(), stem.to_string()));
         }
-        if !structures {
+        let Some(by) = structures else {
             let used = used.to_vec();
             return Ok(BeltEntries { out, belt, left_out: table.len() - used.len(), used, plan: None, sets: BTreeMap::new() });
-        }
+        };
         // Structures: a planned start for every always-structure, never-structures out of their sets.
         let structure_biomes = crate::create::catalog::read_structures(resources);
-        let plan = crate::planner::plan(&belt, &structure_biomes, &opts, settings.interior(), seed);
+        let by_biomes = || crate::planner::plan(&belt, &structure_biomes, opts, settings.interior(), seed, None);
+        let plan = match by {
+            PlanBy::Saved(text) => crate::planner::Plan::decode(&text, |id| structure_biomes.contains_key(id))
+                .ok_or_else(|| eprintln!("ringworld: {} not read, planning anew", crate::planner::PLAN_FILE))
+                .unwrap_or_else(|()| by_biomes()),
+            PlanBy::Biomes => by_biomes(),
+            PlanBy::Game(make) => {
+                let key = format!("{seed}\n{}\n{}", opts.encode(), out.iter().map(|e| e.2.len()).sum::<usize>());
+                let known = ASKED.lock().unwrap().clone().filter(|(k, _)| *k == key);
+                match known {
+                    Some((_, plan)) => plan,
+                    None => {
+                        let began = std::time::Instant::now();
+                        let always = structure_biomes.keys().filter(|id| opts.structure(id) == crate::create::options::Tri::Always);
+                        let mut entries = out.clone();
+                        entries.extend(crate::planner::everywhere_sets(always.cloned()));
+                        let plan = match make(&entries, seed) {
+                            Ok(mut ask) => {
+                                crate::planner::plan(&belt, &structure_biomes, opts, settings.interior(), seed, Some(&mut *ask))
+                            }
+                            Err(e) => {
+                                eprintln!("ringworld: the game wasn't asked where structures start: {e}");
+                                by_biomes()
+                            }
+                        };
+                        println!(
+                            "ringworld: {} structures planned in {:.1?}; nowhere to stand: {:?}",
+                            plan.planned.len(),
+                            began.elapsed(),
+                            plan.homeless
+                        );
+                        *ASKED.lock().unwrap() = Some((key, plan.clone()));
+                        plan
+                    }
+                }
+            }
+        };
         for p in &plan.planned {
             out.push(("structure_sets".to_owned(), p.set_id(), p.set_json().to_string()));
         }

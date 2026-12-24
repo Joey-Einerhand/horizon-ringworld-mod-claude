@@ -23,6 +23,7 @@ pub mod api;
 pub mod atlas;
 pub mod belt;
 pub mod create;
+pub mod deep;
 pub mod generator;
 pub mod planner;
 pub mod preset;
@@ -75,6 +76,7 @@ impl Hooks for Mod {
         registrar.register_density_function_type(generator::CEILING, generator::BoundType::CEILING);
         registrar.register_density_function_type(generator::FLOOR, generator::BoundType::FLOOR);
         registrar.register_density_function_type(generator::FADE_DEPTH, generator::BoundType::FADE_DEPTH);
+        registrar.register_density_function_type(deep::DEEP, deep::DeepType);
         registrar.register_density_function_type(belt::VALUE, belt::BeltType::VALUE);
         registrar.register_density_function_type(belt::WEIGHT, belt::BeltType::WEIGHT);
         atlas::net::register(registrar);
@@ -630,6 +632,12 @@ fn create_world_settings(host: &mut dyn ServerHost) -> state::World {
         host.world_data_files()
             .write(&path, chosen.encode().as_bytes())
             .map_err(|e| RingError::new(format!("could not save the ring's options: {e:?}")))?;
+        if let Some(plan) = planner::current() {
+            let path = ConfigPath::new(planner::PLAN_FILE).map_err(|e| RingError::new(format!("{e:?}")))?;
+            host.world_data_files()
+                .write(&path, plan.encode().as_bytes())
+                .map_err(|e| RingError::new(format!("could not save the ring's structures: {e:?}")))?;
+        }
         Ok(ring)
     })();
     match made {
