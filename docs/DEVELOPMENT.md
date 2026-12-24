@@ -7,7 +7,7 @@ session's context is lost. Checked against the disk on 2026-12-24.
 
 | What | Where |
 |---|---|
-| This mod | `D:\Code\GitAndGithub\Horizon-Ringworld` (git, AGPL-3.0); remote `origin` = Joey-Einerhand/horizon-ringworld-mod-claude (private), branch `main` |
+| This mod | `D:\Code\GitAndGithub\Horizon-Ringworld` (git, AGPL-3.0); remote `origin` = Joey-Einerhand/horizon-ringworld-mod-claude (public; the history from before 2026-12-24 is in the private `horizon-ringworld-mod-claude-private-backup`), branch `main` |
 | Engine checkout | `E:\horizon`, branch `ringworld/nightly-2026-12-23` = the pinned nightly's commit, `4d72ee1`. Its built tools are in `target\fast\` (`horizon-ctl.exe`), its game data in `.local\horizon-client\26.4.1` |
 | Reference checkout, port ledger | `D:\Code\GitAndGithub\horizon` (origin = horizon-rust/horizon, fork = Joey-Einerhand/horizon over HTTPS); its `.local` is Minecraft 26.3's |
 | Build folder | `E:\horizon-builds`: `prebuilt-*` (SDKs made here for commits without a nightly; not used now), `prebuilt-root` (their target dir), `mc-26.4.1` (Minecraft's files), `mod-src` (what `tools/build.sh` exports), `mod-test` (the unit tests' target dir), `mod-test-src` (what they test), `mainshots` (screenshots), `server` (test servers), `pr-logs`, `pr-media` |

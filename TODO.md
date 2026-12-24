@@ -342,6 +342,29 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
 
 ---
 
+## 4b. Publishing (2026-12-24)
+
+All three repositories are public, AGPL-3.0. Players get mods from [Horizon's registry](https://github.com/horizon-rust/horizon-mods):
+a GitHub release with the `.hmod`, then a pull request there with `mods/<id>.toml` and an icon. A reviewer reads the source; bugs
+don't block a listing. `cargo horizon-mod build` packs each mod and `check` passes on all three (checker of `4d72ee1`, not yet the registry's own).
+
+**Needed**
+- [ ] An icon for each mod: a square PNG, 64-1024 pixels, at most 256 KiB.
+- [ ] A page for each: name, summary (at most 160 characters), description, categories, tags. Screenshots are optional (up to 8).
+- [ ] A build proof for the reviewer: the launcher's build log on the pinned nightly.
+- [ ] Two players and a dedicated server on the nightly of 2026-12-23 with all three mods.
+- [ ] Releases `v0.1.0`, the ring first: the addons depend on it. Then the pull requests.
+
+**Worth doing first**
+- [ ] Planned structures that don't generate (section 4.3): a "guaranteed" one can be missing.
+- [ ] Render distance over half a lap on a ring under 4096 round (section 3): not tried.
+- [ ] README: install from the launcher, once listed; some screenshots.
+- [ ] Remove `docs/upstream/*.patch` (Horizon code, LGPL-3.0; all merged there).
+
+**After**
+- [ ] The ring and the telescope use mixins, so they fit one Horizon build only: each nightly players move to needs a new version.
+      The teleporters carry over by themselves.
+
 ## 5. Later
 
 ### 5.1 Companion mod `ringworld-teleports` (separate mod, needs `ringworld`)
