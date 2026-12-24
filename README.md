@@ -107,6 +107,11 @@ harmless: Horizon doesn't know the mod's world type there, and the mod makes the
 A world opened to LAN never sends far terrain to guests, so they see the land near them but not the ring overhead.
 That is how Horizon works for every world.
 
+## Addons
+
+- [Teleporters](https://github.com/Joey-Einerhand/horizon-ringworld-addon-teleporters): pads and discs that take you round the ring.
+- [Telescope](https://github.com/Joey-Einerhand/horizon-ringworld-addon-telescope): look at the far side, and put what you find on your Atlas.
+
 ## For mod authors
 
 A mod that lists `ringworld` under `[dependencies]` in its `horizon-mod.toml` can call [`ringworld::api`](src/api.rs): the

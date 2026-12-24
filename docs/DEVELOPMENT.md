@@ -38,7 +38,7 @@ D: is a slow SMR hard drive; E: is NVMe. `E:\horizon-builds`, `E:\horizon`, `~\.
 
 ### Companion mods
 
-`ringworld-teleports` and `ringworld-telescope` are repositories of their own beside this one, not on GitHub. They name
+`ringworld-teleports` and `ringworld-telescope` are repositories of their own beside this one, on GitHub (public, AGPL-3.0, branch `master`) as `horizon-ringworld-addon-teleporters` and `horizon-ringworld-addon-telescope`. They name
 `ringworld` under `[dependencies]` in `horizon-mod.toml` only; the build then gives them this mod as the crate `ringworld`,
 and they use `ringworld::api` (`src/api.rs`) and nothing else of it. A mod id can't have a dash (`ringworld_teleports`).
 
