@@ -107,7 +107,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       engine bug: `Streaming::set_alias` at level open sets the alias before `begin_plan_update` compares it, so
       `lod_alias` stays empty and far terrain past the seam came without saved builds. Reported 2026-12-23 as
       [#27408](https://github.com/horizon-rust/horizon/issues/27408), fixed in
-      [PR #27503](https://github.com/horizon-rust/horizon/pull/27503); once the pin has it, the workaround can go.
+      [PR #27503](https://github.com/horizon-rust/horizon/pull/27503), merged 2026-12-23; once the pin has it, the workaround can go.
 - [x] A real dedicated server (2026-12-23): `level-type=ringworld:ringworld` with the sizes of `config/ringworld.properties`
       made an 8192 × 192 ring, and a player who joined saw it overhead with `horizon-lod-distance` 512. An old ring is
       refused there too. `docs/DEVELOPMENT.md` says how to run one.
@@ -121,8 +121,8 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
 - [ ] **On main, a change logged at a stored position doesn't reach a player on another lap** (crops growing past the
       seam stayed at age 0 on the client): `Hub::chunk_holders` looks a chunk up by its stored key, but each player was
       sent it under their own. No mixin can reach it. Fix: Horizon PR #27014 (issue #27013), merged 2026-12-23 as 8d70f20807d. Needs an engine pin at or after it.
-      **Blocked** until Horizon's next nightly: checked again 2026-12-23, the newest is 2026-12-20 (`c666da0`), without it.
-      Then: move the pin, check crops past the seam, and take the note out of the README.
+      Since 2026-12-24 there is a nightly with it: 2026-12-23 (`4d72ee1`). It has #27503 as well.
+      To do: move the pin, check crops past the seam, and take the note out of the README.
 - [x] Abandoned camps follow their biome's box (2026-12-22): those of the trimmed biomes are off by default.
 
 ---
