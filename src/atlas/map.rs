@@ -32,6 +32,11 @@ pub fn set_sampler(factory: SamplerFactory) {
     *SAMPLER.write().unwrap() = Some(factory);
 }
 
+/// The world closed: its land is not the next one's.
+pub fn clear_sampler() {
+    *SAMPLER.write().unwrap() = None;
+}
+
 pub fn sampler_ready() -> bool {
     SAMPLER.read().unwrap().is_some()
 }

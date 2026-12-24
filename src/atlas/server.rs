@@ -8,11 +8,14 @@ use super::view::Ring;
 use mod_api::{Holder, PlayerRef, ServerHost};
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Tiles sent to each player a tick.
 const TILES_PER_TICK: usize = 4;
 
 struct ServerMap {
+    /// Which map this is: a pass that outlives its world finds another one here, or none.
+    id: u64,
     ring: Ring,
     grid: Grid,
     /// The sampling pass each tile was last sampled in (0: never).
@@ -25,6 +28,18 @@ struct ServerMap {
 }
 
 static MAP: Mutex<Option<ServerMap>> = Mutex::new(None);
+static MAPS: AtomicU64 = AtomicU64::new(0);
+
+/// `f` on map `id`; false once its world is closed.
+fn with_map(id: u64, f: impl FnOnce(&mut ServerMap)) -> bool {
+    match MAP.lock().unwrap().as_mut().filter(|m| m.id == id) {
+        Some(m) => {
+            f(m);
+            true
+        }
+        None => false,
+    }
+}
 
 /// Players waiting for tiles: which pass of each tile they have.
 static WAITING: Mutex<Option<HashMap<u128, (PlayerRef, Vec<u64>, u64)>>> = Mutex::new(None);
@@ -36,6 +51,7 @@ fn start_pass(ring: Ring, first: i32) -> u64 {
         let grid = Grid::new(&ring);
         let tiles = grid.tiles() as usize;
         *guard = Some(ServerMap {
+            id: MAPS.fetch_add(1, Ordering::Relaxed),
             ring,
             grid,
             sampled: vec![0; tiles],
@@ -52,7 +68,7 @@ fn start_pass(ring: Ring, first: i32) -> u64 {
     m.pass += 1;
     m.running = true;
     let pass = m.pass;
-    let tiles = m.grid.tiles();
+    let (id, tiles) = (m.id, m.grid.tiles());
     drop(guard);
     std::thread::Builder::new()
         .name("ringworld-atlas-map".into())
@@ -60,10 +76,10 @@ fn start_pass(ring: Ring, first: i32) -> u64 {
             let Some(mut sampler) = map::sampler() else {
                 // Not yet (the world's far terrain starts a little after the first join): the
                 // tick tries again once it is there.
-                if let Some(m) = MAP.lock().unwrap().as_mut() {
+                with_map(id, |m| {
                     m.running = false;
                     m.pass -= 1;
-                }
+                });
                 return;
             };
             let start = std::time::Instant::now();
@@ -75,15 +91,18 @@ fn start_pass(ring: Ring, first: i32) -> u64 {
             });
             for tile in order {
                 let cells = map::sample_tile(&ring, tile, &mut sampler);
-                if let Some(m) = MAP.lock().unwrap().as_mut() {
+                let open = with_map(id, |m| {
                     m.grid.set_tile(tile, &cells);
                     m.sampled[tile as usize] = pass;
+                });
+                if !open {
+                    return;
                 }
             }
-            if let Some(m) = MAP.lock().unwrap().as_mut() {
+            with_map(id, |m| {
                 m.running = false;
                 m.finished = Some(std::time::Instant::now());
-            }
+            });
             eprintln!(
                 "ringworld atlas: map pass {pass} sampled {tiles} tiles in {:.1} s",
                 start.elapsed().as_secs_f32()
@@ -274,6 +293,7 @@ pub fn clear() {
     super::shared::clear();
     *MAP.lock().unwrap() = None;
     *WAITING.lock().unwrap() = None;
+    map::clear_sampler();
     detail::clear();
     net::INCOMING.lock().unwrap().clear();
 }
@@ -347,7 +367,8 @@ mod detail {
     }
 
     fn work() {
-        let mut sampler: Option<map::Sampler> = None;
+        // With the generation it was made in: another world has another land.
+        let mut sampler: Option<(u64, map::Sampler)> = None;
         loop {
             let (job, generation) = {
                 let mut st = STATE.lock().unwrap();
@@ -369,10 +390,10 @@ mod detail {
             let cells = match cached {
                 Some(c) => c,
                 None => {
-                    if sampler.is_none() {
-                        sampler = map::sampler();
+                    if sampler.as_ref().is_none_or(|(made, _)| *made != generation) {
+                        sampler = map::sampler().map(|s| (generation, s));
                     }
-                    let (Some(s), Some(ring)) = (sampler.as_mut(), map::server_ring()) else {
+                    let (Some((_, s)), Some(ring)) = (sampler.as_mut(), map::server_ring()) else {
                         // No far terrain yet: the client asks again later.
                         std::thread::sleep(Duration::from_millis(200));
                         continue;
@@ -382,7 +403,6 @@ mod detail {
             };
             let mut st = STATE.lock().unwrap();
             if st.generation != generation {
-                sampler = None;
                 continue;
             }
             let cache = st.cache.get_or_insert_with(HashMap::new);
