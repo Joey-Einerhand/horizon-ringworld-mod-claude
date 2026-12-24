@@ -19,6 +19,8 @@ pub struct Viewer {
     x: AtomicI32,
     /// Whether the level they are in is the ring.
     on_ring: AtomicBool,
+    /// The block X the server last had them at, a tick ago.
+    before: AtomicI32,
 }
 
 /// The viewer of each connected player, by UUID.
@@ -31,11 +33,22 @@ pub fn connect(uuid: u128) -> Arc<Viewer> {
     viewer
 }
 
-/// The server has player `uuid` at block X `x` of the ring's level.
-pub fn moved(uuid: u128, x: i32) {
-    if let Some(viewer) = VIEWERS.read().unwrap_or_else(|e| e.into_inner()).get(&uuid) {
-        viewer.place(x);
-    }
+/// The server has player `uuid` at block X `x` of the ring's level. Whether that is another lap than a
+/// tick ago: a teleport past half the ring, which may end right beside where it began. What stood near
+/// them then is near them still, but shown to them a lap away.
+pub fn moved(uuid: u128, x: i32, circumference: i32) -> bool {
+    let viewers = VIEWERS.read().unwrap_or_else(|e| e.into_inner());
+    let Some(viewer) = viewers.get(&uuid) else { return false };
+    viewer.place(x);
+    let before = viewer.before.swap(x, Ordering::Relaxed);
+    x.abs_diff(before) > circumference.unsigned_abs() / 2
+}
+
+/// How far apart `a` and `b` are the short way round.
+pub fn apart(a: f64, b: f64, circumference: i32) -> f64 {
+    let c = f64::from(circumference);
+    let d = (a - b).rem_euclid(c);
+    d.min(c - d)
 }
 
 /// The world closed: nobody is connected to it any more.
@@ -163,9 +176,20 @@ mod tests {
         let old = connect(77);
         let new = connect(77);
         new.enter(true);
-        moved(77, 500);
+        moved(77, 500, C);
         assert_eq!(new.lap(C).unwrap().shift(500), 0);
         assert!(old.lap(C).is_none());
+    }
+
+    #[test]
+    fn a_teleport_to_another_lap_is_told_from_a_walk() {
+        connect(78);
+        moved(78, 16380, C);
+        assert!(!moved(78, 16390, C), "walking over the seam stays in the lap");
+        assert!(moved(78, 20, C), "a lap back, a few blocks on");
+        assert!(!moved(78, 25, C));
+        assert_eq!(apart(16390.0, 20.0, C), 14.0);
+        assert_eq!(apart(3.0, 16380.0, C), 7.0);
     }
 
     #[test]

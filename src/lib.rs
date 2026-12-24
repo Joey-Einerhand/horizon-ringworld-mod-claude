@@ -183,6 +183,7 @@ impl Hooks for Mod {
     fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut ServerStoppedEvent) {
         state::clear_world();
         ring::view::clear();
+        SHOWN_AGAIN.lock().unwrap_or_else(|e| e.into_inner()).clear();
         atlas::server::clear();
     }
 
@@ -644,6 +645,14 @@ fn create_world_settings(host: &mut dyn ServerHost) -> state::World {
     }
 }
 
+/// What a player who teleported to another lap is not shown for one tick, so their client gets it again
+/// in the lap they are in now.
+static SHOWN_AGAIN: std::sync::Mutex<Vec<(mod_api::EntityRef, mod_api::PlayerRef)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Farther than the game shows any entity: players, 32 chunks.
+const SHOWN_WITHIN: f64 = 600.0;
+
 /// Tells each player's connection where they stand on the ring, and moves every mob, item and vehicle
 /// over half a lap from all of them to the nearest player's lap (`ring::view`), with what it is tied
 /// to: the level is stored once, so there it is in the same chunk as before.
@@ -651,18 +660,42 @@ fn keep_to_players_laps(host: &mut dyn ServerHost, circumference: i32) {
     let Some(level) = host.level(OVERWORLD) else {
         return;
     };
+    // Shown again: the tick since has taken them off the player's client.
+    for (entity, viewer) in std::mem::take(&mut *SHOWN_AGAIN.lock().unwrap_or_else(|e| e.into_inner())) {
+        let _ = entity.set_visible_to(host, viewer, true);
+    }
     let mut players = Vec::new();
+    let mut jumped = Vec::new();
     for player in level.online_players(host).unwrap_or_default() {
         let entity = player.entity();
         if let (Some([x, ..]), Some(uuid)) = (entity.position(host), entity.uuid(host)) {
-            ring::view::moved(uuid, x.floor() as i32);
+            if ring::view::moved(uuid, x.floor() as i32, circumference) {
+                jumped.push((player, uuid, x));
+            }
             players.push(x);
         }
     }
     if players.is_empty() {
         return;
     }
-    for entity in level.all_entities(host).unwrap_or_default() {
+    let entities = level.all_entities(host).unwrap_or_default();
+    for (viewer, uuid, at) in jumped {
+        for &entity in &entities {
+            let near = entity
+                .position(host)
+                .is_some_and(|[x, ..]| ring::view::apart(x, at, circumference) < SHOWN_WITHIN);
+            // Only what no other mod hides from them.
+            if near
+                && entity.uuid(host) != Some(uuid)
+                // What they ride goes with them.
+                && viewer.entity().root_vehicle(host) != Some(entity)
+                && entity.set_visible_to(host, viewer, false) == Ok(true)
+            {
+                SHOWN_AGAIN.lock().unwrap_or_else(|e| e.into_inner()).push((entity, viewer));
+            }
+        }
+    }
+    for entity in entities {
         let Some([x, ..]) = entity.position(host) else {
             continue;
         };
