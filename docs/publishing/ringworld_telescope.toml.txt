@@ -1,0 +1,31 @@
+id = "ringworld_telescope"
+kind = "native-mod"
+name = "Ringworld Telescope"
+summary = "A telescope for a Ringworld: zoom in on the land overhead, see its real blocks, and put the structures you find on your Atlas."
+description = """
+The rest of the ring hangs over your head. This telescope lets you have a good look at it.
+
+- **Zoom up to 70 times.** Rest the view on a spot and within a few seconds you see its real blocks, trees and buildings, however far round the ring it is.
+- **Survey.** Zoom in to 9 times or closer and hold the crosshair still for two seconds: every structure within 64 blocks that shows above the ground goes on your Atlas.
+- **Craft it** from a spyglass, two copper ingots, a glass pane and three sticks. It needs open sky above it.
+
+Needs the **Ringworld** mod. Install both on the server and on every client.
+"""
+authors = ["Joey Einerhand"]
+owners = ["Joey-Einerhand"]
+owner_ids = [19751158]
+license = "AGPL-3.0-only"
+source = "https://github.com/Joey-Einerhand/horizon-ringworld-addon-telescope"
+icon = "icons/ringworld_telescope.png"
+companion_of = "ringworld"
+categories = ["utility", "adventure"]
+tags = ["ringworld", "telescope", "spyglass", "zoom", "exploration"]
+screenshots = ["screenshots/ringworld_telescope/telescope.jpg", "screenshots/ringworld_telescope/view.jpg", "screenshots/ringworld_telescope/village.jpg"]
+
+[[versions]]
+version = "0.1.0"
+published = "2026-12-24"
+game = "26.4.1"
+file = "ringworld_telescope-0.1.0.hmod"
+sha256 = "8c3a7ee0ed56274b54450bc872828dec234dd636065564c81f218ed64987c4bf"
+changelog = "First release, for the Horizon nightly of 2026-12-23 (4d72ee1)."

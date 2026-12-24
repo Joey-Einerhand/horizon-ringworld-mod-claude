@@ -1,0 +1,32 @@
+id = "ringworld_teleports"
+kind = "native-mod"
+name = "Ringworld Teleports"
+summary = "Teleport pads for a Ringworld: every biome has a receiver somewhere. Take a disc from it, and a pad of your own takes you back there."
+description = """
+Every biome your ring guarantees has one **receiver pad**, on a small platform with four lamps, afloat on the oceans and in a chamber in the caves. Finding it is up to you.
+
+- **Take a disc** from a receiver: it is linked to it. Come within 40 blocks and the receiver is on your Atlas too.
+- **Craft a transmitter** from 8 diamonds around an Eye of Ender, put the disc in it, and stand on it for a second and a half.
+- **From anywhere.** It works from the Nether and the End as well, always to the ring.
+- **Not only players.** Craft a disc with a lead and it moves mobs, with a hopper and it moves items, with an ender pearl and it moves players again.
+
+Needs the **Ringworld** mod. Install both on the server and on every client.
+"""
+authors = ["Joey Einerhand"]
+owners = ["Joey-Einerhand"]
+owner_ids = [19751158]
+license = "AGPL-3.0-only"
+source = "https://github.com/Joey-Einerhand/horizon-ringworld-addon-teleporters"
+icon = "icons/ringworld_teleports.png"
+companion_of = "ringworld"
+categories = ["transportation", "adventure"]
+tags = ["ringworld", "teleport", "pads", "travel"]
+screenshots = ["screenshots/ringworld_teleports/transmitter.jpg", "screenshots/ringworld_teleports/receiver.jpg"]
+
+[[versions]]
+version = "0.1.0"
+published = "2026-12-24"
+game = "26.4.1"
+file = "ringworld_teleports-0.1.0.hmod"
+sha256 = "47e567c635bbeaf9790ce14ede57ec5ef5e0df803069bf625ebc7f626e417af5"
+changelog = "First release, for the Horizon nightly of 2026-12-23 (4d72ee1)."

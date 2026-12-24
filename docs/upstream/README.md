@@ -25,9 +25,7 @@ and paste the `tools/pr_ready.py` block.
 
 U1 and U4 both put `#[replaceable]` in `horizon-world`, so both need its two new dependencies
 (`horizon-mod-api-macros`, `horizon-engine-slots`); whichever lands first carries them. U3 is independent.
-Split into three branches before opening PRs. Patches: `u1-coordinate-map.patch`, `u3-world-warp.patch`,
-`u4-structure-markers.patch`, `u2-periodic-levels-design.patch` (apply from the Horizon repo root with
-`git apply`).
+Split into three branches before opening PRs. (The patch files that stood here are gone: all of it is in Horizon now.)
 
 Test status on this machine (Windows): U1/U3 tests and the touched crates' suites pass, except four
 `horizon-world` tests in code these changes don't touch (not re-run on a clean `main` to confirm): three `datafix::files::upgrade_tests`

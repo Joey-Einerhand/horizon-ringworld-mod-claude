@@ -111,7 +111,13 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       refused there too. `docs/DEVELOPMENT.md` says how to run one.
 - [x] Far terrain ends half a lap away (2026-12-23, `src/mixins/far_reach.rs`). On rings smaller than the default, LOD
       Distance 512 went round past the far side, and the next lap was drawn over the land and walls near the player.
-- [ ] The same can happen with the render distance on a ring under 4096 round (above half a lap in chunks). Not tried.
+- [x] The same with the render distance (2026-12-24, `src/mixins/near_reach.rs`): over half a lap, a chunk was wanted both ahead
+      and behind, and the land round the player went missing for good. It ends two chunks short of half a lap now.
+- [x] The Atlas showed the land of the ring opened before (2026-12-24, `src/atlas/server.rs`).
+- [x] A player who teleported to another lap lost sight of the players near them (2026-12-24, `keep_to_players_laps`).
+- [ ] Two players side by side on different laps see each other but can't hit each other: the server measures the plain distance.
+      Mobs and items come to the player's lap, players don't. Moving a player by a lap would reload their land; a fix belongs
+      in Horizon, in what measures between two players (melee, arrows, potions, explosions).
 - [x] A ring opened while its player was in the Nether didn't know it was one until reopened (2026-12-23): no structure
       index, no death markers. The seed is now read from any open level.
 - [x] Wardens on a copy (2026-12-23): two laps on, a warden heard a player across the seam, walked over it and killed
@@ -323,9 +329,9 @@ box shows a checkmark, a die or a cross; hover text says which and what the defa
       (`belt::tests`, `planner::tests`; with `RINGWORLD_BIOME_PARAMETERS=<resources>/biome-parameters/overworld.json` they also
       check the game's own tables). The structure half (2026-12-23) found that half
       the planned monuments touched a wall on Small rings and were dropped; the planner now takes the row that fits.
-- [ ] Some planned structures don't generate: in five test worlds the ancient city three times, the desert pyramid
-      three times, a cold ocean ruin and a mountain ruined portal once. The spot is right by biome and walls, but the
-      game's own checks there turn it down (not looked into yet).
+- [x] Every planned structure stands (2026-12-24): the planner asks the game's own generator where one really starts, and the
+      plan is saved with the world (`horizon-mod-data/ringworld/plan.json`). 37 of 37 in the saved chunks of a default ring and
+      of a dedicated server's; on 8192 × 128 one seed in ten has no spot for a desert pyramid.
 
 ### Decided (2026-12-03)
 - Biomes and structures use the three-way box (✓ always / 🎲 by chance / ✗ never); defaults as above.
@@ -348,18 +354,16 @@ All three repositories are public, AGPL-3.0. Players get mods from [Horizon's re
 a GitHub release with the `.hmod`, then a pull request there with `mods/<id>.toml` and an icon. A reviewer reads the source; bugs
 don't block a listing. `cargo horizon-mod build` packs each mod and `check` passes on all three (checker of `4d72ee1`, not yet the registry's own).
 
-**Needed**
+**Left, by hand**
 - [ ] An icon for each mod: a square PNG, 64-1024 pixels, at most 256 KiB.
-- [ ] A page for each: name, summary (at most 160 characters), description, categories, tags. Screenshots are optional (up to 8).
-- [ ] A build proof for the reviewer: the launcher's build log on the pinned nightly.
-- [ ] Two players and a dedicated server on the nightly of 2026-12-23 with all three mods.
-- [ ] Releases `v0.1.0`, the ring first: the addons depend on it. Then the pull requests.
+- [ ] The pull request on horizon-mods: `docs/publishing/README.md` has the steps, and an entry ready to copy for each mod.
 
-**Worth doing first**
-- [ ] Planned structures that don't generate (section 4.3): a "guaranteed" one can be missing.
-- [ ] Render distance over half a lap on a ring under 4096 round (section 3): not tried.
-- [ ] README: install from the launcher, once listed; some screenshots.
-- [ ] Remove `docs/upstream/*.patch` (Horizon code, LGPL-3.0; all merged there).
+**Done (2026-12-24)**
+- [x] Pages, pictures and build proofs; releases `v0.1.0` of the three mods.
+- [x] All three together on the nightly of 2026-12-23: a new default ring, a 2048 one, two players in split screen, and a
+      dedicated server with one player, stopped and started again.
+- [x] Before that: guaranteed structures (section 4.3), the render distance on small rings (section 3), pictures in the READMEs,
+      no Horizon patches left in `docs/upstream`.
 
 **After**
 - [ ] The ring and the telescope use mixins, so they fit one Horizon build only: each nightly players move to needs a new version.

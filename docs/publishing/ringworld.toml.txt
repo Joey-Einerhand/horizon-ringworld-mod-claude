@@ -1,0 +1,52 @@
+id = "ringworld"
+kind = "native-mod"
+name = "Ringworld"
+summary = "The Overworld as a ringworld: a walled band of land that closes on itself, curving overhead. With an atlas of the whole ring."
+description = """
+Look up and you see the rest of the world. The Overworld becomes a ring: a band of land with a wall along each edge. Walk far enough and you are back where you started. The Nether and the End stay as they are, and so do all your other worlds.
+
+## The ring
+
+- **No seam.** Where the ring closes you can't see or feel it. Builds, mobs, redstone, water and maps carry on across it.
+- **Every biome.** Each biome you leave on "always" gets a stretch of its own, and each structure a spot where it really stands: a stronghold, an ancient city, a mansion, every kind of village.
+- **Walls to climb.** Go up, build on them, step over them, or dig out through the bottom. Outside is only the void.
+- **Far terrain** shows the whole ring, with what players built on it.
+
+## The Atlas
+
+Press **M** for a map of the whole ring. Spin it, zoom from the full circle down to single houses, and set markers with their own icon and colour. Track one and a compass at the top of the screen points the short way round. Structures you come near are marked by themselves.
+
+Share it with **Atlas Records**, copies of your markers, or with an **Atlas Link** that keeps the maps of two players the same.
+
+## Making one
+
+On **Create New World** the World Type is already **Ringworld**. **Customize** has the size (from 2048 to 65536 blocks round, 128 to 1024 wide), the wall height, the spawn biome, and what must, may or must never be on the ring. **Preview seed** shows it before you make the world.
+
+For a dedicated server, set `level_type = "ringworld:ringworld"` before the world is made. The README has the rest.
+
+## Good to know
+
+- Everyone who joins a ring needs the mod, in the same version.
+- It is made for one Horizon build; the version's changelog says which.
+- Set **LOD Distance** to 512 to see the whole default ring overhead.
+- Addons: **Ringworld Telescope** looks at the far side, **Ringworld Teleports** takes you there.
+
+Inspired by [RingWorld by Delaser](https://github.com/Delaser/RingWorld).
+"""
+authors = ["Joey Einerhand"]
+owners = ["Joey-Einerhand"]
+owner_ids = [19751158]
+license = "AGPL-3.0-only"
+source = "https://github.com/Joey-Einerhand/horizon-ringworld-mod-claude"
+icon = "icons/ringworld.png"
+categories = ["worldgen", "adventure"]
+tags = ["ringworld", "world-type", "dimension", "map", "atlas"]
+screenshots = ["screenshots/ringworld/ring.jpg", "screenshots/ringworld/autumn.jpg", "screenshots/ringworld/atlas.jpg"]
+
+[[versions]]
+version = "0.1.0"
+published = "2026-12-24"
+game = "26.4.1"
+file = "ringworld-0.1.0.hmod"
+sha256 = "e526d3f847df59b60094e821db318cef703ceaa9e85fd3a3b769e22641b2a207"
+changelog = "First release, for the Horizon nightly of 2026-12-23 (4d72ee1)."

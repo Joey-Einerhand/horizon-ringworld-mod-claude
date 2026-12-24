@@ -5,7 +5,7 @@ exactly as if crossing any chunk border. No teleport, no reload, no hitch; items
 redstone, light and structures cross too. Replaces today's stopgap (`fold_players` in `src/lib.rs`:
 a per-tick `teleport_to` of players only).
 
-This is the U2 "periodic levels" design (`docs/upstream/u2-periodic-levels-design.patch`, issue
+This is the U2 "periodic levels" design (issue
 horizon-rust/horizon#20413), now planned against the code at `ringworld/dev` (`003f4ed6c2`).
 
 ## The model (server canonical, client one chart)
