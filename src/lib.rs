@@ -38,7 +38,7 @@ use ring::{Ring, RingError, wall::Walls};
 pub const MOD_ID: &str = "ringworld";
 /// The mod's version, as in `horizon-mod.toml` and `Cargo.toml` (the launcher's rustc sets no
 /// `CARGO_PKG_VERSION`; a test keeps the three equal).
-pub const VERSION: &str = "0.1.0";
+pub const VERSION: &str = "0.1.1";
 const OVERWORLD: &str = "minecraft:overworld";
 /// Ticks before an exterior chunk is cleared once more (water flowing in from neighbours).
 const RECLEAR_DELAY_TICKS: u64 = 100;
