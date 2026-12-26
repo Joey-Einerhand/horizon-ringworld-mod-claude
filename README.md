@@ -12,7 +12,7 @@ Inspired by [RingWorld by Delaser](https://github.com/Delaser/RingWorld).
 
 ## Installing
 
-1. Download `ringworld-0.1.0.hmod` from the [latest release](https://github.com/Joey-Einerhand/horizon-ringworld-mod-claude/releases/latest)
+1. Download `ringworld-0.1.1.hmod` from the [latest release](https://github.com/Joey-Einerhand/horizon-ringworld-mod-claude/releases/latest)
    and put it in the `horizon-native-mods` folder of your game folder (the one that holds `options.txt`).
 2. Turn it on on the launcher's **Mods** page. The launcher builds it, which takes a while the first time.
 
@@ -49,7 +49,8 @@ small ring is best with fewer of them.
 - The seam where the ring closes can't be seen or felt. Builds, mobs, redstone, water and maps carry on across it.
 - X keeps counting up as you go round: on the default ring, X 100 and X 16484 are the same place.
 - Compasses point the short way round.
-- Two players who stand together but count X a whole lap apart see each other, but can't hit each other yet.
+- Players meet normally however many times each has gone round: they can fight, trade and share mobs, and nothing spawns
+  double for them.
 - You can climb the walls, build on them, go over them, and dig out through the bottom. Outside is only the void.
 - Far terrain shows the whole ring, with what players built on it and just outside it.
 - On a ring under 4096 blocks round, the render distance stops just short of half a lap.

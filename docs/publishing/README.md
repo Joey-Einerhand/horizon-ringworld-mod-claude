@@ -11,7 +11,7 @@ there, an icon, and its `.hmod` on a GitHub release, which is done. One pull req
 4. Copy the pictures from each mod's `docs/pictures/` to `screenshots/<mod id>/`, under the same names.
 5. Open the pull request. Its description needs:
    - the links to the three files:
-     `https://github.com/Joey-Einerhand/horizon-ringworld-mod-claude/releases/download/v0.1.0/ringworld-0.1.0.hmod`
+     `https://github.com/Joey-Einerhand/horizon-ringworld-mod-claude/releases/download/v0.1.1/ringworld-0.1.1.hmod`
      `https://github.com/Joey-Einerhand/horizon-ringworld-addon-telescope/releases/download/v0.1.0/ringworld_telescope-0.1.0.hmod`
      `https://github.com/Joey-Einerhand/horizon-ringworld-addon-teleporters/releases/download/v0.1.0/ringworld_teleports-0.1.0.hmod`
    - the build proof: `build-proof.txt` on each of those releases;

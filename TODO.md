@@ -115,9 +115,17 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       and behind, and the land round the player went missing for good. It ends two chunks short of half a lap now.
 - [x] The Atlas showed the land of the ring opened before (2026-12-24, `src/atlas/server.rs`).
 - [x] A player who teleported to another lap lost sight of the players near them (2026-12-24, `keep_to_players_laps`).
-- [ ] Two players side by side on different laps see each other but can't hit each other: the server measures the plain distance.
-      Mobs and items come to the player's lap, players don't. Moving a player by a lap would reload their land; a fix belongs
-      in Horizon, in what measures between two players (melee, arrows, potions, explosions).
+- [x] Two players side by side on different laps saw each other but couldn't hit each other, and got twice the monsters
+      (2026-12-26, `src/laps_native.rs`, `src/ring/view.rs`). The server now moves who comes near another onto their lap, and
+      who is alone back to the first. The player's own game goes on counting X as it did: no jump, no chunk sent again. Checked
+      with [`docs/LAP-TESTS.md`](docs/LAP-TESTS.md). This also cured signs that lost their text, conduits without effect and
+      silent pistons, note blocks and sculk sensors on every lap but the first.
+- [ ] The same four are still wrong for a player who stands within 16 blocks past the seam, or near someone on the other side of
+      it: Horizon issue #29136.
+- [ ] The first player to join a brand-new server waits a minute or more while the server works on 13 cores (65 s on 0.1.0,
+      2026-12-26); a player after them is in at once. Find out what is generated, and whether the ring asks for it.
+- [ ] A player's wind charge flies through other players: Horizon's, and mended there after the nightly of 2026-12-23. Goes
+      away with the next move to a newer nightly.
 - [x] A ring opened while its player was in the Nether didn't know it was one until reopened (2026-12-23): no structure
       index, no death markers. The seed is now read from any open level.
 - [x] Wardens on a copy (2026-12-23): two laps on, a warden heard a player across the seam, walked over it and killed

@@ -44,9 +44,9 @@ tags = ["ringworld", "world-type", "dimension", "map", "atlas"]
 screenshots = ["screenshots/ringworld/ring.jpg", "screenshots/ringworld/autumn.jpg", "screenshots/ringworld/atlas.jpg"]
 
 [[versions]]
-version = "0.1.0"
-published = "2026-12-24"
+version = "0.1.1"
+published = "2026-12-26"
 game = "26.4.1"
-file = "ringworld-0.1.0.hmod"
+file = "ringworld-0.1.1.hmod"
 sha256 = "e526d3f847df59b60094e821db318cef703ceaa9e85fd3a3b769e22641b2a207"
-changelog = "First release, for the Horizon nightly of 2026-12-23 (4d72ee1)."
+changelog = "First listed release, for the Horizon nightly of 2026-12-23 (4d72ee1). Players near each other share a lap of the ring, so they can fight and trade however often each went round."

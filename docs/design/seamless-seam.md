@@ -83,6 +83,9 @@ non-player entity more than half a lap from every player to the copy nearest the
 (never visible), so near a player everything shares one coordinate frame and vanilla reach,
 pickup, targeting and pathing need nothing. Inbound packets need no rewrite.
 
+(Since 2026-12-26 players near each other are kept on one lap too, and what a client on another lap names is moved to
+the server's as it arrives: `src/laps_native.rs`.)
+
 | Part | Where (engine) | State |
 |---|---|---|
 | Period source | `game/world/periodic.rs` `level_period_x(dimension, seed)` (mixin target `horizon_client::game::periodic::level_period_x`), set on open in `world_loading.rs` / `levels.rs::open_level` via `World::set_period_x` | done |
@@ -96,7 +99,7 @@ pickup, targeting and pathing need nothing. Inbound packets need no rewrite.
 | Per-player chart | `horizon-protocol/src/chart.rs`: per-connection rewrite of ~23 positional clientbound packets to the nearest copy; level from `Login`/`Respawn` + `set_level_period` table, viewer from `PlayerPosition` + `set_viewer` each tick; hooked in `ConnWriter::for_client` | done + tests |
 | Routing | `lan/hub.rs` `period_x`, `in_chart`; `hub/block_changes.rs` maps a world key to each player's copy | done |
 | Worldgen across the seam (trees/structures cut) | part 4 | not yet |
-| Multiplayer: players a lap apart in their copies | tracker measures X the short way round | done (2026-11-26) |
+| Multiplayer: players a lap apart in their copies | tracker measures X the short way round; the mod keeps players near each other on one lap (`src/laps_native.rs`) | done (2026-11-26, 2026-12-26) |
 | Portals, maps, compasses, raids | part 8 | not yet |
 
 Mod side: `ring-period` mixin (`src/mixins/period.rs`), `fold_players` and `folded_x` removed.
