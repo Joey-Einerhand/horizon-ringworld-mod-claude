@@ -272,6 +272,19 @@ bindings = [
     { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
 ]
 
+# Whoever joins for the first time waits until all 49 chunks around their spawn are there at once. Horizon asks for
+# the missing ones only, so those that are done unload again meanwhile, and on a new ring that went round for a
+# minute or more. Asked for as a whole until the last is there, they stay.
+[[native.mixin]]
+id = "ring-spawn-area"
+target = "horizon_client::game::initial_spawn::Game<'_>::spawn_area_missing"
+kind = "RETURN"
+helper = "src/mixins/spawn_area.rs"
+bindings = [
+    { name = "feet", ty = "[f64; 3]", value = "feet" },
+    { name = "value", ty = "Vec<(i32, i32)>", value = "$value" },
+]
+
 # The ring's shape in every new chunk before anyone sees it: the generator lays the void outside the
 # band and the rim walls over each chunk as it finishes it (src/ring/rim.rs, `RimSpec::plan_chunk`),
 # so a chunk never shows normal terrain first. The same shaper keeps structures off the walls: every
