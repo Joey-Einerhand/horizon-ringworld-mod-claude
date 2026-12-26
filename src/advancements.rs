@@ -28,8 +28,8 @@ const LONGEST_STEP: f64 = 40.0;
 /// Steps shorter than this wait until they add up, so a player standing about writes nothing.
 const SHORTEST_STEP: f64 = 1.0;
 
-/// A stretch walked without a break, by the player's own X, which is never folded: its length is how
-/// far round the ring it reaches, and walking back shortens it.
+/// A stretch walked without a break: its length is how far round the ring it reaches, and walking back
+/// shortens it. A move by whole laps moves all of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Trail {
     start: f64,
@@ -56,6 +56,11 @@ impl Lap {
         match &mut self.now {
             Some(t) if (x - t.end).abs() < SHORTEST_STEP => return false,
             Some(t) if (x - t.end).abs() <= LONGEST_STEP => t.end = x,
+            // The same place on another lap: the server moved them there (src/laps_native.rs), trail and all.
+            Some(t) if ring_offset(x - t.end, circumference).abs() <= LONGEST_STEP => {
+                let start = x - ring_offset(x - t.end, circumference) - (t.end - t.start);
+                *t = Trail { start, end: x };
+            }
             broken => {
                 let old = broken.replace(Trail { start: x, end: x });
                 // Only the longest is worth going back for.
@@ -321,6 +326,19 @@ mod tests {
         // On from there, by an X a lap lower than the one it was walked at.
         go(&mut lap, 1500.0 - C, 5.0, 5.0);
         assert!(lap.complete(C));
+    }
+
+    #[test]
+    fn a_move_to_another_lap_breaks_nothing() {
+        let mut lap = Lap::default();
+        go(&mut lap, 0.0, 1500.0, 5.0);
+        // A shorter walk elsewhere, with the longer one set aside, carried on two laps down.
+        go(&mut lap, 100.0, 400.0, 5.0);
+        lap.walk(403.0 - 2.0 * C, C);
+        assert_eq!(lap.now.unwrap().length(), 303.0);
+        assert_eq!(lap.aside.unwrap().length(), 1500.0);
+        go(&mut lap, 403.0 - 2.0 * C, 500.0 - 2.0 * C, 5.0);
+        assert_eq!(lap.now.unwrap().length(), 400.0);
     }
 
     #[test]

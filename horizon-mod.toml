@@ -209,6 +209,57 @@ bindings = [
     { name = "uuid", ty = "u128", value = "uuid" },
 ]
 
+# Players near each other on one lap, so that everything the server measures between them is right: hits, shots,
+# potions, mobs' sight (src/laps_native.rs). It is done between ticks, before the mod's own tick moves the
+# mobs along.
+[[native.module]]
+id = "laps"
+file = "crates/horizon-client/src/game/modding/native_entity_moves.rs"
+name = "rw_laps"
+source = "src/laps_native.rs"
+
+[[native.mixin]]
+id = "ring-laps-fold"
+target = "horizon_client::game::native_lifecycle::Game<'_>::native_lifecycle_server_tick_end"
+kind = "HEAD"
+helper = "src/mixins/laps_fold.rs"
+bindings = [
+    { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+]
+
+# The server reads its players' packets where no mixin reaches, but it holds each one a mod wants to hear first.
+# So while a client counts X on another lap than the server, the packets are held, and moved to the server's
+# lap as it goes on reading.
+[[native.mixin]]
+id = "ring-laps-hold"
+target = "horizon_client::game::native_player_moves::Game<'_>::sync_hub_mod_flags"
+kind = "RETURN"
+helper = "src/mixins/laps_hold.rs"
+bindings = [
+    { name = "hub", ty = "&mut Hub", value = "&mut *hub" },
+    { name = "value", ty = "()", value = "$value" },
+]
+
+[[native.mixin]]
+id = "ring-laps-passed"
+target = "horizon_client::game::native_serverbound_packets::Game<'_>::lan_packet_heard"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/laps_passed.rs"
+bindings = [
+    { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+    { name = "conn", ty = "u32", value = "conn" },
+]
+
+[[native.mixin]]
+id = "ring-laps-hear"
+target = "horizon_client::game::lan::raw_inbox::Game<'_>::resume_raw_inbox"
+kind = "HEAD"
+helper = "src/mixins/laps_hear.rs"
+bindings = [
+    { name = "hub", ty = "&mut Hub", value = "&mut *hub" },
+]
+
 # The ring's shape in every new chunk before anyone sees it: the generator lays the void outside the
 # band and the rim walls over each chunk as it finishes it (src/ring/rim.rs, `RimSpec::plan_chunk`),
 # so a chunk never shows normal terrain first. The same shaper keeps structures off the walls: every

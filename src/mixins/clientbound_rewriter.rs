@@ -2,10 +2,10 @@ fn ring_player_view(uuid: u128) -> Option<std::sync::Arc<dyn horizon_protocol::c
     use horizon_protocol::ids::play::clientbound::*;
     use horizon_protocol::packets::play::Clientbound;
     use horizon_protocol::places::{Place, places_mut};
-    // Read, never moved: which level the client is in and where the server put its player.
+    // Which level the client is in and where the server puts its player: on the client's own lap.
     const FOLLOWED: [i32; 3] = [LOGIN, RESPAWN, PLAYER_POSITION];
-    // The packets that name a place in the player's level. Not here: the player's own vehicle, the
-    // world border, and the death position, which may be another level's.
+    // The packets that name a place in the player's level. Not here: the world border, and the death
+    // position, which may be another level's.
     const MOVED: &[i32] = &[
         ADD_ENTITY,
         ADD_TRANSIENT_BLOCK,
@@ -23,6 +23,7 @@ fn ring_player_view(uuid: u128) -> Option<std::sync::Arc<dyn horizon_protocol::c
         LEVEL_PARTICLES,
         LIGHT_UPDATE,
         MOVE_MINECART_ALONG_TRACK,
+        MOVE_VEHICLE,
         OPEN_SIGN_EDITOR,
         PLAYER_LOOK_AT,
         SECTION_BLOCKS_UPDATE,
@@ -30,6 +31,7 @@ fn ring_player_view(uuid: u128) -> Option<std::sync::Arc<dyn horizon_protocol::c
         SET_DEFAULT_SPAWN_POSITION,
         SOUND,
         TELEPORT_ENTITY,
+        WAYPOINT,
     ];
     struct View(std::sync::Arc<mod_ringworld::ring::view::Viewer>);
     impl horizon_protocol::connection::ClientboundRewriter for View {
@@ -43,9 +45,16 @@ fn ring_player_view(uuid: u128) -> Option<std::sync::Arc<dyn horizon_protocol::c
             match packet {
                 Clientbound::Login(p) => self.0.enter(p.spawn.dimension == "minecraft:overworld"),
                 Clientbound::Respawn(p) => self.0.enter(p.spawn.dimension == "minecraft:overworld"),
+                // Moved to another lap in a vehicle: to the client nothing moved.
+                Clientbound::TeleportEntity(p) if p.relatives == 0 && self.0.hushed(Some(p.id), p.position[0]) => {
+                    return false;
+                }
                 Clientbound::PlayerPosition(p) => {
                     if p.relatives & 1 == 0 {
-                        self.0.place(p.position[0].floor() as i32);
+                        if self.0.hushed(None, p.position[0]) {
+                            return false;
+                        }
+                        p.position[0] = self.0.arrive(p.position[0], mod_ringworld::generator::ring_circumference());
                     }
                 }
                 _ => {
