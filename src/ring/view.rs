@@ -63,6 +63,14 @@ pub fn other_lap(uuid: u128, x: f64, circumference: i32) -> bool {
     })
 }
 
+/// The X the client of player `uuid` counts for the place where the server has them, `x` of the ring's level.
+pub fn client_x(uuid: u128, x: f64, circumference: i32) -> f64 {
+    let viewers = VIEWERS.read().unwrap_or_else(|e| e.into_inner());
+    viewers.get(&uuid).map_or(x, |viewer| {
+        x + f64::from(shift_near(x, f64::from(viewer.x.load(Ordering::Relaxed)), circumference))
+    })
+}
+
 /// Player `uuid` is about to be moved to `x` of the ring's level with `vehicle`, by whole laps. The game tells their
 /// client of both, as of any teleport, which would stop a boat under way; it stays where it is, so those two packets
 /// are dropped.
@@ -259,6 +267,15 @@ mod tests {
         let mut x = 10;
         lap(3).block(&mut x);
         assert_eq!(x, 10);
+    }
+
+    #[test]
+    fn a_place_on_the_server_is_found_on_the_clients_lap() {
+        let uuid = 0xFA2;
+        assert_eq!(client_x(uuid, 4000.5, 16384), 4000.5);
+        connect(uuid).arrive(20384.5, None);
+        assert_eq!(client_x(uuid, 4000.5, 16384), 20384.5);
+        assert_eq!(client_x(uuid, 20380.5, 16384), 20380.5);
     }
 
     #[test]

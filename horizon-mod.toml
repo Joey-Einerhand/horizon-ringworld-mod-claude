@@ -260,6 +260,18 @@ bindings = [
     { name = "hub", ty = "&mut Hub", value = "&mut *hub" },
 ]
 
+# A server sends far terrain only around where it has the player. The ring's client asks around where it counts
+# itself, so that is what the server compares with.
+[[native.mixin]]
+id = "ring-far-seats"
+target = "horizon_client::game::lan_far::Game<'_>::settle_far_terrain"
+kind = "OVERWRITE"
+fingerprint = "2dfe861a906357d9cbe3650acdcb1b62ba0b2118fed145952e198361a300d5a2"
+helper = "src/mixins/far_seats.rs"
+bindings = [
+    { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+]
+
 # The ring's shape in every new chunk before anyone sees it: the generator lays the void outside the
 # band and the rim walls over each chunk as it finishes it (src/ring/rim.rs, `RimSpec::plan_chunk`),
 # so a chunk never shows normal terrain first. The same shaper keeps structures off the walls: every
