@@ -122,8 +122,8 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · **UPSTREAM** = needs a 
       silent pistons, note blocks and sculk sensors on every lap but the first.
 - [ ] The same four are still wrong for a player who stands within 16 blocks past the seam, or near someone on the other side of
       it: Horizon issue #29136.
-- [ ] The first player to join a brand-new server waits a minute or more while the server works on 13 cores (65 s on 0.1.0,
-      2026-12-26); a player after them is in at once. Find out what is generated, and whether the ring asks for it.
+- [x] The first player to join a brand-new server waited a minute or more (2026-12-26, `src/mixins/spawn_area.rs`): Horizon let
+      finished chunks round the spawn unload while the others were made, over and over (issue #29248). 1.2 s now.
 - [ ] A player's wind charge flies through other players: Horizon's, and mended there after the nightly of 2026-12-23. Goes
       away with the next move to a newer nightly.
 - [x] A ring opened while its player was in the Nether didn't know it was one until reopened (2026-12-23): no structure
